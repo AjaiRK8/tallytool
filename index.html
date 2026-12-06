@@ -783,13 +783,13 @@ const OC=(()=>{
   throw uns("This Excel file uses an encryption type that is not supported here. Open it in Excel, use Save As .xlsx without a password, then upload that.")},
   isEnc(u){if(!(u[0]==0xD0&&u[1]==0xCF&&u[2]==0x11&&u[3]==0xE0))return false;try{const s=streams(u);if(s.EncryptionInfo&&s.EncryptedPackage)return true;const w=s.Workbook||s.Book;return !!(w&&fpFind(w))}catch(e){return false}}}})();
 // Dates stored as real Excel dates with the built-in short-date format are shown by the library as m/d/yy (US order). Rewrite them as dd/mm/yyyy so day and month are never swapped.
-function xlDates(wb){const S=XLSX.SSF;if(!S||!S.is_date||!S.parse_date_code)return;for(const n of wb.SheetNames){const ws=wb.Sheets[n];for(const k in ws){if(k[0]=="!")continue;const c=ws[k];if(c&&c.t=="n"&&typeof c.z=="string"&&S.is_date(c.z)){const o=S.parse_date_code(c.v);if(o&&o.y>1900)c.w=String(o.d).padStart(2,"0")+"/"+String(o.m).padStart(2,"0")+"/"+o.y}}}}
+function xlDates(wb){const S=XLSX.SSF;if(!S||!S.is_date||!S.parse_date_code)return;const d4=!!(wb.Workbook&&wb.Workbook.WBProps&&wb.Workbook.WBProps.date1904);/* Mac 1904 date system */for(const n of wb.SheetNames){const ws=wb.Sheets[n];for(const k in ws){if(k[0]=="!")continue;const c=ws[k];if(c&&c.t=="n"&&typeof c.z=="string"&&S.is_date(c.z)){const o=S.parse_date_code(c.v,null,d4);if(o&&o.y>1900)c.w=String(o.d).padStart(2,"0")+"/"+String(o.m).padStart(2,"0")+"/"+o.y}}}}
 async function xlRead(f){const buf=await f.arrayBuffer(),pw=$("pw").value;let u=new Uint8Array(buf);const ask=m=>{$("pww").hidden=false;$("pw").focus();return Object.assign(new Error(m),{pwErr:true})};
  if(OC.isEnc(u)){/* password to open: .xlsx/.xlsm/.xlsb (Agile + Standard) and legacy .xls (RC4 + RC4 CryptoAPI) */
   if(!pw)throw ask("This Excel file is password-protected. Enter the password in the box that appeared and click Unlock.");
   $("msg").textContent="Unlocking the Excel file…";PG.go("unlock","Checking the password…");
   try{u=await OC.unlock(u,pw,v=>PG.set(v,"Checking the password · "+Math.round(v*100)+"%"))}catch(e){if(e.bad)throw ask("Incorrect Excel password. Re-enter it and click Unlock.");throw e}}
- try{const wb=XLSX.read(u,{type:"array",cellNF:true});xlDates(wb);return wb}catch(e){if(/password|encrypt|decrypt|protected/i.test(e&&e.message||""))throw Object.assign(new Error("This Excel file has a password with an encryption type that is not supported here. Open it in Excel, use Save As without a password, then upload that."),{unsup:true});throw e}}
+ try{const wb=XLSX.read(u,{type:"array",cellNF:true,raw:true});xlDates(wb);return wb}catch(e){if(/password|encrypt|decrypt|protected/i.test(e&&e.message||""))throw Object.assign(new Error("This Excel file has a password with an encryption type that is not supported here. Open it in Excel, use Save As without a password, then upload that."),{unsup:true});throw e}}
 const hdrScore=r=>{const t=r.map(x=>String(x).trim());return [/date/i,/narr|narat|desc|partic|remark|detail|memo/i,/debit|withdraw|\bdr\b/i,/credit|deposit|\bcr\b/i,/balance|\bbal\b/i].filter(re=>t.some(x=>re.test(x))).length};
 let pipeNote="",pipePer=null;/* statement period printed in the file header ("period 01/04/2026 to 04/10/2026"): used only to flag dates outside it */
 const perFind=t=>{const D=/(\d{1,2}[\/\-.](?:\d{1,2}|[A-Za-z]{3,9})[\/\-.]\d{2,4}|\d{1,2}\s[A-Za-z]{3,9},?\s\d{4})/.source,m=String(t||"").replace(/\s+/g," ").match(new RegExp("(?:period|from|between)[^0-9]{0,40}"+D+"\\s*:?\\s*(?:to|till|until|-|–)\\s*:?\\s*"+D,"i"));if(!m)return null;const a=pd(m[1]),z=pd(m[2]);return a&&z&&a<=z?{a,z}:null};
@@ -909,8 +909,9 @@ let DMO="dmy";/* order of numeric dates in the current statement: "dmy" (Indian)
 function dmoFind(t){const re=/(?<![\d\/.\-])(\d{1,2})([\/\-.])(\d{1,2})\2(\d{4}|\d{2})(?![\d\/.\-])/g;let a=0,b=0,m;t=String(t||"");
  while((m=re.exec(t))){const x=+m[1],y=+m[3];if(x>12&&x<=31&&y>=1&&y<=12)a++;else if(y>12&&y<=31&&x>=1&&x<=12)b++}
  return b>=2&&b>3*a?"mdy":"dmy"}/* month-first only when several dates prove it and they far outnumber day-first ones (a narration may quote a date the other way) */
-function pd(s){s=String(s).trim();let m;const p=(d,mo,y)=>{y=+y;d=+d;mo=+mo;if(y<100)y+=2000;if(mo<1||mo>12||d<1||d>new Date(y,mo,0).getDate())return null;return y+String(mo).padStart(2,"0")+String(d).padStart(2,"0")};
+function pd(s){s=String(s).normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g,"").trim();let m;const p=(d,mo,y)=>{y=+y;d=+d;mo=+mo;if(y<100)y+=2000;if(mo<1||mo>12||d<1||d>new Date(y,mo,0).getDate())return null;return y+String(mo).padStart(2,"0")+String(d).padStart(2,"0")};
  if((m=s.match(/^(\d{4})(\d{2})(\d{2})(?:\.0+)?$/))&&m[1]>=1990&&m[1]<=2100)return p(m[3],m[2],m[1]);
+ if(m=s.match(/^(\d{1,2})([A-Za-z]{3})[a-z]*[\-\/ ]?(\d{4}|\d{2})$/)){const mo=MON[m[2].toLowerCase()];if(mo)return p(m[1],mo,m[3])}/* 01APR2025, 1APR25 */
  if(m=s.match(/(?<!\d)(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})(?!\d)/))return p(m[3],m[2],m[1]);
  if(m=s.match(/(?<!\d)(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})(?!\d)/))return DMO=="mdy"?p(m[2],m[1],m[3]):p(m[1],m[2],m[3]);
  if(m=s.match(/(?<!\d)(\d{1,2})(?:st|nd|rd|th)?[\s\-\/]([A-Za-z]{3})[a-z]*[\s\-\/,]+(\d{4}|\d{2})(?!\d)/)){const mo=MON[m[2].toLowerCase()];if(mo)return p(m[1],mo,m[3])}if(m=s.match(/(?<![A-Za-z])([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?!\d)/)){const mo=MON[m[1].toLowerCase()];if(mo)return p(m[2],mo,m[3])}
@@ -953,7 +954,7 @@ $("go").onclick=()=>{const g=k=>+$("m_"+k).value,rules=$("rules").value.split("\
    if(b!=null&&c.length==1){const a=Math.abs(num(r[c[0]])),ri=rows.indexOf(r),nb=s=>{for(let j=ri+s;j>=0&&j<rows.length;j+=s){const v=pd(rows[j][g("date")]||"")?sbv(rows[j][g("bal")]):null;if(v!=null)return v}return null},o=nb(shAsc?-1:1);
     if(a>0){let out=o!=null&&Math.abs(Math.abs(b-o)-a)<.006?b<o:null;shA={j:c[0],ok:out!=null};if(out==null)out=Math.abs(c[0]-g("dr"))<=Math.abs(c[0]-g("cr"));if(out)dr=a;else cr=a}}}
   if(!dr&&!cr){if((r.fl||[]).some(t=>/Amount not read/.test(t))&&!/opening\s*bal|\bb\/f\b|brought forward/i.test(r.join(" "))){}else{opn(r);skip++;continue}}
-  const nar=g("nar")>=0?String(r[g("nar")]).replace(/please do not share[\s\S]*$/i,"").trim():"",ref=g("ref")>=0&&!(shA&&shA.j==g("ref"))?String(r[g("ref")]).trim():"",out=dr>0,amt=out?dr:cr,low=nar.toLowerCase();
+  const nar=g("nar")>=0?String(r[g("nar")]).normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g,"").replace(/(\S)[ \t]*\r?\n[ \t]*(\S)/g,(m,a,b)=>/[@\/._\-]/.test(a+b)||(/\d/.test(a)&&/[\da-z]/.test(b))||(/[a-z]/.test(a)&&/[a-z\d]/.test(b))?a+b:a+" "+b).replace(/please do not share[\s\S]*$/i,"").replace(/\s+/g," ").trim():"",ref=g("ref")>=0&&!(shA&&shA.j==g("ref"))?String(r[g("ref")]).trim():"",out=dr>0,amt=out?dr:cr,low=nar.toLowerCase();
   let t=out?"Payment":"Receipt",l=out?$("dp").value:$("dr").value;const hit=rules.find(x=>kwHit(low,x[0]));if(hit)l=hit[1];
   if($("c1").checked&&out&&has(low,$("k1").value)){t="Contra";l=$("cash").value}
   else if($("c2").checked&&!out&&has(low,$("k2").value)){t="Contra";l=$("cash").value}
@@ -1980,20 +1981,95 @@ function chk(R){const hi=R.findIndex(isH),Z={n:0,bad:0,fx:0,nw:0,ver:false};if(h
   bad++;fl(r,!num(r[dr])&&!num(r[cr])?"Amount not read from the statement: enter it from the PDF":"Amount does not reconcile with the statement balance: check this row against the original PDF");prev=b});
  pfl("Statement balance not read: amount could not be confirmed");
  return{n,bad,fx,nw,ver:true}}
+/* ---- OCR: printed totals and rows from several passes ---- */
+function ocrTxt(oc){/* the OCR words of the first two and last two pages as text lines (for the printed totals) */let t="";const n=oc.length;
+ for(const p of[...new Set([0,1,n-2,n-1])].filter(p=>p>=0&&p<n)){const ls=[];for(const w of oc[p]||[]){const l=ls.find(l=>Math.abs(l.y-w.y)<Math.max(2,(w.h||6)*.5));if(l)l.w.push(w);else ls.push({y:w.y,w:[w]})}
+  ls.sort((a,b)=>b.y-a.y).forEach(l=>{t+=l.w.sort((a,b)=>a.x-b.x).map(w=>w.s).join(" ")+"\n"})}return t}
+const CHKF=/^(?:Debit\/credit column swapped|Balance auto-corrected|No balance printed on this row|Amount not read from the statement|Amount does not reconcile|Statement balance not read|Narration empty or unclear|Debit\/credit amount not clear|The (?:opening|closing) balance printed|The total)/;/* notes the balance check writes: a merged reading is checked afresh */
+function ocrMerge(C,o){/* OCR passes disagree: keep the best reading; take a row from another pass only where that row makes the balance chain add up (a misread row, or rows the best reading lost) */
+ const N=c=>{const R=c.R,hi=R.findIndex(isH);if(hi<0)return null;const h=R[hi],ix=re=>h.findIndex(x=>re.test(x)),d=ix(/date/i),n=ix(/narr|narat|desc|partic|remark|detail/i),dr=ix(/debit|withdraw|dr\b/i),cr=ix(/credit|deposit|cr\b/i),bl=ix(/balance|bal\b/i);
+  if(d<0||dr<0||cr<0||bl<0)return null;let T=R.slice(hi+1).filter(r=>Array.isArray(r)&&pd(r[d]||""));const ds=T.length>1&&pd(T[0][d])>pd(T[T.length-1][d]);if(ds)T=[...T].reverse();
+  return{c,R,hi,h,d,n,dr,cr,bl,ds,T:T.map(r=>({r,o:r,dt:pd(r[d]),s:Math.round((num(r[cr])-num(r[dr]))*100),b:String(r[bl]||"").trim()?Math.round(sbv(r[bl])*100):null}))}};
+ const sc=c=>c.v.n-c.v.bad-c.v.nw,cs=C.filter(c=>/OCR/.test(c.src)&&c.v&&c.v.n>1).sort((a,b)=>sc(b)-sc(a)).map(N).filter(Boolean);if(cs.length<2)return null;
+ const B=cs[0],O=cs.slice(1),cp=(r,S)=>{/* a row in the best reading's columns, without the notes of the old balance check */const q=B.h.map(()=>"");for(const k of Object.keys(r))if(isNaN(k)&&k!="fl")q[k]=r[k];
+   const f=(r.fl||[]).filter(t=>!CHKF.test(t));if(f.length)q.fl=f;if(S===B)r.forEach((v,i)=>{q[i]=v});else{B.h.forEach((hn,i)=>{const j=S.h.indexOf(hn);if(j>=0)q[i]=r[j]});for(const k of["d","n","dr","cr","bl"])if(B[k]>=0&&S[k]>=0)q[B[k]]=r[S[k]]}return q};
+ const T=B.T.map(x=>({...x,r:cp(x.r,B)})),ok=(p,x)=>p!=null&&!!x&&x.b!=null&&p+x.s==x.b,op=o&&o.op!=null?Math.round(o.op*100):null,cl=o&&o.cl!=null?Math.round(o.cl*100):null;
+ let ch=0;const G=T.length*3+10,used=new Set();/* each row of another reading at most once */
+ for(let i=0,g=0;i<=T.length&&g<G;i++,g++){const pv=T[i-1],pb=pv?pv.b:op,cur=T[i],nx=T[i+1];if(pb==null)continue;
+  if(cur?cur.b==null||ok(pb,cur):cl==null||pb==cl)continue;
+  const lo=pv?pv.dt:"",hi=cur?cur.dt:"99999999",inR=x=>x.dt>=lo&&x.dt<=hi;let done=false;
+  if(cur)for(const S of O){const x=S.T.find(x=>x.s!==0&&!used.has(x.r)&&(x.dt==cur.dt||x.s==cur.s||x.b==cur.b)&&x.dt>=lo&&(!nx||x.dt<=nx.dt)&&ok(pb,x)&&(!nx||nx.b==null||ok(x.b,nx)));
+   if(x){used.add(x.r);const r=cp(x.r,S);if(B.n>=0&&/[A-Za-z]{2}/.test(cur.r[B.n]||""))r[B.n]=cur.r[B.n];T[i]={...x,r,o:cur.o};ch++;done=true;break}}/* the same row, read right by another pass */
+  const have=x=>T.some(t=>t.dt==x.dt&&t.s==x.s&&t.b==x.b),fit=x=>x.s!==0&&!used.has(x.r)&&!have(x)&&inR(x);
+  if(!done)for(const S of O){for(let j=0;j<S.T.length&&!done;j++){const x=S.T[j];if(!fit(x)||!ok(pb,x))continue;const run=[x];
+    for(let q=j+1;q<S.T.length;q++){const z=run[run.length-1],y=S.T[q];if(cur&&ok(z.b,cur)||!fit(y)||!ok(z.b,y))break;run.push(y)}
+    run.forEach(z=>used.add(z.r));T.splice(i,0,...run.map(z=>({...z,r:cp(z.r,S),o:null})));ch+=run.length;done=true}if(done)break}/* rows the best reading lost, found in another pass: each follows from the balance before it */
+  if(!done&&!cur&&cl!=null)for(const S of O){let m=-1;for(let q=S.T.length-1;q>=0;q--)if(S.T[q].b===cl&&fit(S.T[q])){m=q;break}if(m<0)continue;let k=m;while(k>0&&fit(S.T[k-1])&&ok(S.T[k-1].b,S.T[k]))k--;
+    const run=S.T.slice(k,m+1);run.forEach(z=>used.add(z.r));T.splice(i,0,...run.map(z=>({...z,r:cp(z.r,S),o:null})));ch+=run.length;done=true;break}/* the last rows, ending at the printed closing balance */
+ }
+ if(!ch)return null;
+ const cpy=r=>{if(!Array.isArray(r))return r;const q=r.slice();for(const k of Object.keys(r))if(isNaN(k))q[k]=r[k];if(q.fl)q.fl=q.fl.filter(t=>!CHKF.test(t));return q},tail=new Map(),lead=[];let last=null;
+ B.R.forEach((r,k)=>{if(k<=B.hi)return;if(Array.isArray(r)&&pd(r[B.d]||"")){last=r;return}(last?(tail.get(last)||tail.set(last,[]).get(last)):lead).push(cpy(r))});
+ const R=B.R.slice(0,B.hi+1).map(cpy).concat(lead);(B.ds?[...T].reverse():T).forEach(x=>{R.push(x.r);if(x.o&&tail.get(x.o))R.push(...tail.get(x.o))});return{R,src:B.c.src.replace(/\]?$/,m=>", rows merged"+m)}}
 /* ---- OCR fallback ---- */
 async function loadTess(){if(window.Tesseract)return;await new Promise((ok,no)=>{const e=document.createElement("script");e.src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.0.5/tesseract.min.js";e.onload=ok;e.onerror=()=>no(new Error("OCR library could not be loaded (internet needed)"));document.head.appendChild(e)})}
 async function renderPg(doc,p,sc,enh){const pg=await doc.getPage(p),vp=pg.getViewport({scale:sc}),c=document.createElement("canvas");c.width=vp.width;c.height=vp.height;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);await pg.render({canvasContext:x,viewport:vp}).promise;
  if(enh){const im=x.getImageData(0,0,c.width,c.height),d=im.data;for(let i=0;i<d.length;i+=4){const g=.299*d[i]+.587*d[i+1]+.114*d[i+2],v=enh===2?(g>200?255:g):Math.max(0,Math.min(255,(g-128)*1.5+128));d[i]=d[i+1]=d[i+2]=v}if(window.OCRX&&OCRX.bin){/* Otsu threshold: black and white */const h=new Array(256).fill(0);for(let i=0;i<d.length;i+=4)h[d[i]|0]++;const N=d.length/4;let sum=0;for(let t=0;t<256;t++)sum+=t*h[t];let sB=0,wB=0,best=0,th=128;for(let t=0;t<256;t++){wB+=h[t];if(!wB)continue;const wF=N-wB;if(!wF)break;sB+=t*h[t];const mB=sB/wB,mF=(sum-sB)/wF,vb=wB*wF*(mB-mF)*(mB-mF);if(vb>best){best=vb;th=t}}for(let i=0;i<d.length;i+=4){const v=d[i]>th?255:0;d[i]=d[i+1]=d[i+2]=v}}x.putImageData(im,0,0)}return c}
-const dgFix=t=>/\d/.test(t)&&/^[\d,.\-()OoIl|]+(?:\s?(?:Cr|Dr|CR|DR))?$/.test(t)?t.replace(/[Oo]/g,"0").replace(/[Il|]/g,"1"):t;
+const dgFix=t=>/^-?\d{1,3}(?:\.\d{2,3})+\.\d{2}$/.test(t)?t.replace(/\.(?=.*\.)/g,","):/* 12.578.67: full stops read for commas */
+ /\d/.test(t)&&/^[\d,.\-()OoIl|]+(?:\s?(?:Cr|Dr|CR|DR))?$/.test(t)?t.replace(/[Oo]/g,"0").replace(/[Il|]/g,"1"):t;
 let _tw=[],_twt=0;/* OCR engines are created once and reused (every pass, every upload) instead of being rebuilt and re-downloaded per pass; pages are read in parallel on up to 2 engines; idle engines are released after 90 s */
-async function ocrPages(doc,SC=3,enh=true,pp){if(window.OCRX&&OCRX.sc)SC=OCRX.sc;await loadTess();clearTimeout(_twt);const n=Math.min(2,doc.numPages),out=new Array(doc.numPages);
+/* PaddleOCR (PP-OCRv4 with onnxruntime-web): the optional second OCR engine for photos (6 Dec 2026). paddleEng({get}) returns
+   PADDLE(canvas) -> word boxes in canvas pixels; get(name) gives each downloaded file as a Blob. It is turned on only after the user
+   downloads it (App preferences > Better photo reading); the photo never leaves the computer. Detection: DB probability map ->
+   regions -> boxes widened by the DB "unclip" rule. Recognition: each box at 48 px high, CTC decoding; words split at a printed
+   space, a wide gap or a likely space between characters. */
+function paddleEng(o){let det=null,rec=null,dict=null,SP=0,ld=null;
+ const load=()=>ld||(ld=(async()=>{const g=async n=>{const b=await o.get(n);if(!b)throw new Error("the photo reader is not installed");return b},U=async n=>URL.createObjectURL(await g(n)),A=async n=>new Uint8Array(await(await g(n)).arrayBuffer());
+  if(!window.ort){const u=await U("ort.wasm.min.js");await new Promise((ok,no)=>{const e=document.createElement("script");e.src=u;e.onload=ok;e.onerror=()=>no(new Error("the photo reader could not be loaded"));document.head.appendChild(e)})}
+  ort.env.wasm.numThreads=1;ort.env.wasm.wasmPaths={mjs:await U("ort-wasm-simd-threaded.mjs")};ort.env.wasm.wasmBinary=await A("ort-wasm-simd-threaded.wasm");
+  det=await ort.InferenceSession.create(await A("ch_PP-OCRv4_det_infer.onnx"));rec=await ort.InferenceSession.create(await A("ch_PP-OCRv4_rec_infer.onnx"));
+  dict=[...(await(await g("ppocr_keys_v1.txt")).text()).split("\n")," "];SP=dict.length})().catch(e=>{ld=null;throw e}));
+ const inp=(d,w,h)=>{const n=w*h,f=new Float32Array(3*n);for(let i=0,j=0;i<n;i++,j+=4){f[i]=d[j+2]/255;f[n+i]=d[j+1]/255;f[2*n+i]=d[j]/255}return new ort.Tensor("float32",f,[1,3,h,w])};
+ const rsz=(s,sx,sy,sw,sh,w,h)=>{const c=document.createElement("canvas");c.width=w;c.height=h;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,w,h);x.drawImage(s,sx,sy,sw,sh,0,0,w,h);return x.getImageData(0,0,w,h).data};
+ const md=a=>{a=a.slice().sort((p,q)=>p-q);return a[a.length>>1]},pit=b=>{const c=b.ch.filter(q=>q.c.trim()),d=[];for(let j=1;j<c.length;j++)d.push(c[j].x-c[j-1].x);return d};
+ return async cv=>{await load();
+  const W0=cv.width,H0=cv.height,k=Math.min(1,2400/Math.max(W0,H0)),W=Math.max(32,Math.ceil(W0*k/32)*32),H=Math.max(32,Math.ceil(H0*k/32)*32);
+  const o1=await det.run({[det.inputNames[0]]:inp(rsz(cv,0,0,W0,H0,W,H),W,H)}),P=o1[det.outputNames[0]].data,M=new Uint8Array(W*H);
+  for(let i=0;i<M.length;i++)M[i]=P[i]>0.3?1:0;
+  const seen=new Uint8Array(W*H),st=new Int32Array(W*H),bx=[];
+  for(let s=0;s<M.length;s++){if(!M[s]||seen[s])continue;let sp=0,x0=1e9,y0=1e9,x1=-1,y1=-1,n=0,ps=0;st[sp++]=s;seen[s]=1;
+   while(sp){const q=st[--sp],x=q%W,y=(q/W)|0;n++;ps+=P[q];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+    if(x>0&&M[q-1]&&!seen[q-1]){seen[q-1]=1;st[sp++]=q-1}if(x<W-1&&M[q+1]&&!seen[q+1]){seen[q+1]=1;st[sp++]=q+1}
+    if(y>0&&M[q-W]&&!seen[q-W]){seen[q-W]=1;st[sp++]=q-W}if(y<H-1&&M[q+W]&&!seen[q+W]){seen[q+W]=1;st[sp++]=q+W}}
+   const bw=x1-x0+1,bh=y1-y0+1;if(Math.min(bw,bh)<3||ps/n<0.6)continue;const d=(bw*bh*1.5)/(2*(bw+bh));/* DB unclip distance */
+   bx.push({x0:Math.max(0,x0-d),y0:Math.max(0,y0-d),x1:Math.min(W,x1+1+d),y1:Math.min(H,y1+1+d)})}
+  const rx=W0/W,ry=H0/H,raw=[];
+  for(const b of bx){const sx=b.x0*rx,sy=b.y0*ry,sw=(b.x1-b.x0)*rx,sh=(b.y1-b.y0)*ry;if(sw<4||sh<4)continue;
+   const rw=Math.max(8,Math.min(2000,Math.round(48*sw/sh))),r=await rec.run({[rec.inputNames[0]]:inp(rsz(cv,sx,sy,sw,sh,rw,48),rw,48)});
+   const t=r[rec.outputNames[0]],[,T,C]=t.dims,D=t.data,ch=[];let prev=0,spm=0;
+   for(let i=0;i<T;i++){let bi=0,bv=-1;for(let c=0;c<C;c++){const v=D[i*C+c];if(v>bv){bv=v;bi=c}}const ps=SP<C?D[i*C+SP]:0;
+    if(bi!==0&&bi!==prev){ch.push({c:dict[bi-1]||"",s:i,e:i,p:bv,sp:spm});spm=0}else if(bi!==0){const l=ch[ch.length-1];l.e=i;if(bv>l.p)l.p=bv}else if(ps>spm)spm=ps;
+    prev=bi}
+   for(const c of ch){const xa=sx+c.s*sw/T,xb=sx+(c.e+1)*sw/T;c.x=(xa+xb)/2}
+   if(ch.some(c=>c.c.trim()))raw.push({sx,sw,y0:sy,y1:sy+sh,ch})}
+  /* words: a printed space, a gap over 1.75 x the character pitch, or a likely space between characters ('@' is wide: stricter) */
+  const rs=raw.map(b=>{const d=pit(b);return d.length>=5?md(d)/(b.y1-b.y0):null}).filter(v=>v),R=rs.length?md(rs):0.35,out=[];
+  for(const b of raw){const d=pit(b),Q=d.length>=5?md(d):R*(b.y1-b.y0);let cur=null,sp=false,last=null;
+   const fl=()=>{if(cur&&cur.t)out.push({text:cur.t,conf:cur.p/cur.n,x0:Math.max(b.sx,cur.a-Q/2),x1:Math.min(b.sx+b.sw,cur.z+Q/2),y0:(b.y0+b.y1)/2-0.42*(b.y1-b.y0),y1:(b.y0+b.y1)/2+0.42*(b.y1-b.y0)});cur=null};
+   for(const c of b.ch){if(!c.c.trim()){sp=true;continue}const at=c.c==="@"||last&&last.c==="@";
+    if(last&&(sp||c.x-last.x>(at?2.3:1.75)*Q||c.sp>(at?0.25:0.02)))fl();
+    if(!cur)cur={t:"",p:0,n:0,a:c.x};cur.t+=c.c;cur.p+=c.p;cur.n++;cur.z=c.x;last=c;sp=false}
+   fl()}
+  return out}}
+async function ocrPages(doc,SC=3,enh=true,pp){const PDL=!!(pp&&pp.paddle&&window.PADDLE);if(pp&&pp.paddle){pp={...pp};delete pp.paddle}/* second engine (PaddleOCR) for this pass */if(window.OCRX&&OCRX.sc)SC=OCRX.sc;await loadTess();clearTimeout(_twt);const n=Math.min(2,doc.numPages),out=new Array(doc.numPages);
  try{while(_tw.length<n)_tw.push(await Tesseract.createWorker("eng"));const ws0=_tw.slice(0,n);
   for(const w of ws0){try{await w.setParameters({tessedit_pageseg_mode:"6",preserve_interword_spaces:"0",...(pp||{})})}catch(e){}}/* defaults restored first so a pass never inherits the previous pass's settings */
   let nx=1,done=0;
   const run=async w=>{for(;;){const p=nx++;if(p>doc.numPages)return;$("msg").textContent=`OCR: reading page ${p} of ${doc.numPages}... (first run downloads the OCR engine)`;PG.pg(done,doc.numPages,true);
-   const {data}=await w.recognize(await renderPg(doc,p,SC,enh));
-   const ws=data.words||(data.blocks||[]).flatMap(b=>b.paragraphs.flatMap(q=>q.lines.flatMap(l=>l.words)));
-   out[p-1]=ws.filter(x=>x.text.trim()).map(x=>({s:dgFix(x.text.trim()),x:x.bbox.x0/SC,y:-(x.bbox.y0+x.bbox.y1)/2/SC,r:x.bbox.x1/SC,c:x.confidence}));PG.pg(++done,doc.numPages)}};
+   let ws;if(PDL){/* second OCR engine: PaddleOCR text boxes split into words */const cv=await renderPg(doc,p,SC,enh);ws=[];for(const b of await PADDLE(cv)){const T=String(b.text).trim(),n=T.length||1;let o=0;for(const s of T.split(/\s+/).filter(Boolean)){const i0=T.indexOf(s,o);o=i0+s.length;ws.push({text:s,confidence:Math.round((b.conf||0)*100),bbox:{x0:b.x0+(b.x1-b.x0)*i0/n,x1:b.x0+(b.x1-b.x0)*o/n,y0:b.y0,y1:b.y1}})}}}
+   else{const {data}=await w.recognize(await renderPg(doc,p,SC,enh));
+   ws=data.words||(data.blocks||[]).flatMap(b=>b.paragraphs.flatMap(q=>q.lines.flatMap(l=>l.words)))}
+   out[p-1]=ws.filter(x=>x.text.trim()).map(x=>({s:dgFix(x.text.trim()),x:x.bbox.x0/SC,y:-(x.bbox.y0+x.bbox.y1)/2/SC,r:x.bbox.x1/SC,h:Math.max(4,(x.bbox.y1-x.bbox.y0)/SC),c:x.confidence}));PG.pg(++done,doc.numPages)}};
   await Promise.all(ws0.map(run))}
  catch(e){await Promise.all(_tw.map(w=>w.terminate().catch(()=>{})));_tw=[];throw e}
  _twt=setTimeout(()=>{_tw.forEach(w=>w.terminate().catch(()=>{}));_tw=[]},90000);return out}
@@ -2009,7 +2085,43 @@ async function ocrCols(doc,p,x0,x1,yT,yB){/* digits-only re-read of one column s
 /* ---- image statements (JPG/PNG...) : wrapped as a one-page document so the existing OCR pipeline can read them ---- */
 const IMG=/\.(jpe?g|png|webp|bmp)$/i;
 const dlm=t=>{const L=t.split(/\r?\n/).filter(x=>x.trim()).slice(0,8);let b=",",n=0;for(const d of [",","\t",";","|"]){const c=L.reduce((s,x)=>s+x.split(d).length-1,0);if(c>n){n=c;b=d}}return b};
-async function imgDoc(f){const P=[];for(const z of (f.imgs||[f])){const bm=await createImageBitmap(z),W=600,H=Math.round(bm.height*W/bm.width);
+/* ---- photo clean-up before OCR: straighten the paper (desk around it: corners to a rectangle; else a small tilt), even out shadows ---- */
+function homog(P,Q){/* the projective map (3x3, last 1) taking the four points P to Q */const A=[],b=[];for(let i=0;i<4;i++){const[x,y]=P[i],[X,Y]=Q[i];A.push([x,y,1,0,0,0,-X*x,-X*y]);b.push(X);A.push([0,0,0,x,y,1,-Y*x,-Y*y]);b.push(Y)}
+ for(let i=0;i<8;i++){let m=i;for(let k=i+1;k<8;k++)if(Math.abs(A[k][i])>Math.abs(A[m][i]))m=k;[A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];for(let k=0;k<8;k++)if(k!=i){const f=A[k][i]/A[i][i];for(let j=i;j<8;j++)A[k][j]-=f*A[i][j];b[k]-=f*b[i]}}
+ return b.map((v,i)=>v/A[i][i])}
+async function imgClean(bm){try{if(window.OCRX&&OCRX.noclean)return bm;const OX=window.OCRX||{},CL=window._clean={};/* test switches and record */
+ const cv=(w,h)=>{const c=document.createElement("canvas");c.width=w;c.height=h;return c},gry=(d,n)=>{const g=new Float32Array(n);for(let i=0;i<n;i++)g[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];return g},
+  mxf=(a,w,h,r)=>{/* brightest value around each point (square of radius r) */const t=new Float32Array(w*h),o=new Float32Array(w*h);for(let y=0;y<h;y++)for(let x=0;x<w;x++){let m=0;const x1=Math.min(w-1,x+r);for(let q=Math.max(0,x-r);q<=x1;q++){const v=a[y*w+q];if(v>m)m=v}t[y*w+x]=m}
+   for(let x=0;x<w;x++)for(let y=0;y<h;y++){let m=0;const y1=Math.min(h-1,y+r);for(let q=Math.max(0,y-r);q<=y1;q++){const v=t[q*w+x];if(v>m)m=v}o[y*w+x]=m}return o},
+  box=(a,w,h,r)=>{/* mean around each point */const t=new Float32Array(w*h),o=new Float32Array(w*h);for(let y=0;y<h;y++){let s=0;for(let x=0;x<Math.min(w,r+1);x++)s+=a[y*w+x];for(let x=0;x<w;x++){t[y*w+x]=s/(Math.min(w-1,x+r)-Math.max(0,x-r)+1);if(x+r+1<w)s+=a[y*w+x+r+1];if(x-r>=0)s-=a[y*w+x-r]}}
+   for(let x=0;x<w;x++){let s=0;for(let y=0;y<Math.min(h,r+1);y++)s+=t[y*w+x];for(let y=0;y<h;y++){o[y*w+x]=s/(Math.min(h-1,y+r)-Math.max(0,y-r)+1);if(y+r+1<h)s+=t[(y+r+1)*w+x];if(y-r>=0)s-=t[(y-r)*w+x]}}return o},
+  small=(c,m)=>{const s=Math.min(1,m/Math.max(c.width,c.height)),w=Math.max(8,Math.round(c.width*s)),h=Math.max(8,Math.round(c.height*s)),k=cv(w,h),x=k.getContext("2d");x.drawImage(c,0,0,w,h);return{s,w,h,g:gry(x.getImageData(0,0,w,h).data,w*h)}};
+ const K=Math.min(1,3000/Math.max(bm.width,bm.height)),W=Math.round(bm.width*K),H=Math.round(bm.height*K);let c=cv(W,H),cx=c.getContext("2d"),ch=false;cx.drawImage(bm,0,0,W,H);
+ {/* 1. the paper on a darker desk: its corners on a small copy */const{s,w,h,g}=small(c,600),lm=mxf(g,w,h,Math.round(Math.max(w,h)/14)),M=new Uint8Array(w*h),lab=new Int32Array(w*h).fill(-1),st=new Int32Array(w*h),ctr=(h>>1)*w+(w>>1);let best=null;
+  for(let i=0;i<w*h;i++)M[i]=g[i]>lm[i]*.6&&lm[i]>50?1:0;
+  for(let s0=0;s0<w*h;s0++){if(!M[s0]||lab[s0]>=0)continue;let sp=0,n=0,ed=0,hc=false,tl=[0,0,1e9],br=[0,0,-1e9],tr=[0,0,-1e9],bl=[0,0,1e9];st[sp++]=s0;lab[s0]=s0;
+   while(sp){const q=st[--sp],x=q%w,y=(q/w)|0;n++;if(q==ctr)hc=true;if(x==0)ed|=1;if(x==w-1)ed|=2;if(y==0)ed|=4;if(y==h-1)ed|=8;
+    if(x+y<tl[2])tl=[x,y,x+y];if(x+y>br[2])br=[x,y,x+y];if(x-y>tr[2])tr=[x,y,x-y];if(x-y<bl[2])bl=[x,y,x-y];
+    if(x>0&&M[q-1]&&lab[q-1]<0){lab[q-1]=s0;st[sp++]=q-1}if(x<w-1&&M[q+1]&&lab[q+1]<0){lab[q+1]=s0;st[sp++]=q+1}if(y>0&&M[q-w]&&lab[q-w]<0){lab[q-w]=s0;st[sp++]=q-w}if(y<h-1&&M[q+w]&&lab[q+w]<0){lab[q+w]=s0;st[sp++]=q+w}}
+   const sc=n*(hc?2:1);if(!best||sc>best.sc)best={sc,n,ed,Q:[tl,tr,br,bl]}}
+  if(!OX.nowarp&&best&&best.n>w*h*.3&&[1,2,4,8].filter(b=>best.ed&b).length<=2){/* the paper does not fill the photo: corners (1% out) to a rectangle */
+   const cx0=best.Q.reduce((a,q)=>a+q[0],0)/4,cy0=best.Q.reduce((a,q)=>a+q[1],0)/4,Q=best.Q.map(([x,y])=>[(cx0+(x+.5-cx0)*1.01)/s,(cy0+(y+.5-cy0)*1.01)/s]),dd=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+   const Wo=Math.round(Math.max(dd(Q[0],Q[1]),dd(Q[3],Q[2]))),Ho=Math.round(Math.max(dd(Q[0],Q[3]),dd(Q[1],Q[2])));
+   if(Wo>W*.3&&Ho>H*.3&&Wo<=W*1.2&&Ho<=H*1.2){const Hm=homog([[0,0],[Wo,0],[Wo,Ho],[0,Ho]],Q),S=cx.getImageData(0,0,W,H).data,o=cv(Wo,Ho),ox=o.getContext("2d"),D=ox.createImageData(Wo,Ho),d=D.data;
+    for(let y=0;y<Ho;y++)for(let x=0;x<Wo;x++){const z=Hm[6]*x+Hm[7]*y+1,X=(Hm[0]*x+Hm[1]*y+Hm[2])/z,Y=(Hm[3]*x+Hm[4]*y+Hm[5])/z,p=(y*Wo+x)*4;d[p+3]=255;
+     if(X<0||Y<0||X>=W-1||Y>=H-1){d[p]=d[p+1]=d[p+2]=255;continue}const x0=X|0,y0=Y|0,fx=X-x0,fy=Y-y0,i0=(y0*W+x0)*4;
+     for(let k=0;k<3;k++)d[p+k]=(S[i0+k]*(1-fx)+S[i0+4+k]*fx)*(1-fy)+(S[i0+W*4+k]*(1-fx)+S[i0+W*4+4+k]*fx)*fy}
+    ox.putImageData(D,0,0);c=o;cx=ox;ch=true;CL.warp=[Wo,Ho]}}}
+ if(!ch&&!OX.nodeskew){/* 2. a small tilt: the angle at which the dark (text) points line up in rows best */const{w,h,g}=small(c,900),lm=mxf(g,w,h,Math.round(Math.max(w,h)/40)),P=[];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if(g[i]<lm[i]*.6)P.push(x-w/2,y-h/2)}
+  if(P.length>400){const sc=a=>{const sn=Math.sin(a),cs=Math.cos(a),hs=new Float32Array(2*(w+h)+2);let t=0;for(let i=0;i<P.length;i+=2)hs[Math.round(-P[i]*sn+P[i+1]*cs+w+h)]++;for(const v of hs)t+=v*v;return t};
+   const s0=sc(0);let ba=0,bs=s0;for(let a=-4;a<=4.001;a+=.2){if(Math.abs(a)<.1)continue;const v=sc(a*Math.PI/180);if(v>bs){bs=v;ba=a}}
+   if(Math.abs(ba)>=.3&&bs>s0*1.08){const r=ba*Math.PI/180,o=cv(c.width,c.height),ox=o.getContext("2d");ox.fillStyle="#fff";ox.fillRect(0,0,o.width,o.height);ox.translate(o.width/2,o.height/2);ox.rotate(-r);ox.drawImage(c,-c.width/2,-c.height/2);ox.setTransform(1,0,0,1,0,0);c=o;cx=ox;ch=true;CL.turn=ba}}}
+ {/* 3. uneven light and shadows: divide by the paper brightness around each point, when it varies a lot */const W2=c.width,H2=c.height,sm=small(c,Math.max(W2,H2)/4),{w,h}=sm,r=Math.max(2,Math.round(Math.max(w,h)/60)),bl=box(mxf(sm.g,w,h,r),w,h,r),v=[...bl].sort((a,b)=>a-b),sp=v[Math.floor(v.length*.95)]-v[Math.floor(v.length*.05)];
+  CL.spread=Math.round(sp);if(sp>30&&!OX.nolight){const D=cx.getImageData(0,0,W2,H2),d=D.data,kx=w/W2,ky=h/H2;for(let y=0;y<H2;y++){const fy=Math.min(h-1.001,y*ky),y0=fy|0,ty=fy-y0;for(let x=0;x<W2;x++){const fx=Math.min(w-1.001,x*kx),x0=fx|0,tx=fx-x0,i=y0*w+x0,
+     b=(bl[i]*(1-tx)+bl[i+1]*tx)*(1-ty)+(bl[i+w]*(1-tx)+bl[i+w+1]*tx)*ty,p=(y*W2+x)*4,o=Math.min(255,(.299*d[p]+.587*d[p+1]+.114*d[p+2])*255/Math.max(40,b));d[p]=d[p+1]=d[p+2]=o}}cx.putImageData(D,0,0);ch=true}}
+ return ch?c:bm}catch(e){return bm}}
+async function imgDoc(f){const P=[];for(const z of (f.imgs||[f])){const bm=await imgClean(await createImageBitmap(z)),W=600,H=Math.round(bm.height*W/bm.width);
  P.push({getViewport:({scale})=>({width:Math.round(W*scale),height:Math.round(H*scale)}),render:({canvasContext:c,viewport:v})=>({promise:Promise.resolve(c.drawImage(bm,0,0,v.width,v.height))}),getTextContent:async()=>({items:[]})})}
  return{numPages:P.length,getPage:async n=>P[n-1]}}
 /* ---- what the statement itself says about the whole table: the opening balance, closing balance and total withdrawals / deposits printed on
@@ -2019,10 +2131,11 @@ async function stTot(doc){if(doc._tot!==undefined)return doc._tot;let t="";
  try{for(const p of[...new Set([1,2,doc.numPages-1,doc.numPages])].filter(p=>p>=1&&p<=doc.numPages)){const its=(await(await doc.getPage(p)).getTextContent()).items.filter(i=>i.str.trim());
    const ls=[];for(const i of its){const y=i.transform[5],l=ls.find(l=>Math.abs(l.y-y)<2);if(l)l.it.push(i);else ls.push({y,it:[i]})}
    ls.sort((a,b)=>b.y-a.y).forEach(l=>{t+=l.it.sort((a,b)=>a.transform[4]-b.transform[4]).map(i=>i.str).join(" ")+"\n"})}}catch(e){}
- const M="((?:-[^\\S\\n]*)?(?:₹|rs\\.?|inr)?[^\\S\\n]*\\d[\\d,]*\\.\\d{2}(?:[^\\S\\n]*\\(?(?:cr|dr)\\)?\\.?)?)(?![\\d.])",
+ return doc._tot=totTxt(t)}
+function totTxt(t){/* opening / closing balance and total debits / credits printed in this text */ const M="((?:-[^\\S\\n]*)?(?:₹|rs\\.?|inr)?[^\\S\\n]*\\d[\\d,]*\\.\\d{2}(?:[^\\S\\n]*\\(?(?:cr|dr)\\)?\\.?)?)(?![\\d.])",
   L="[^\\S\\n]*(?:\\(?(?:rs|inr|₹)\\.?\\)?)?[^\\S\\n]*[:\\-]?[^\\S\\n]*",
   g=k=>{const m=t.match(new RegExp(k+L+M,"i"));if(!m)return null;const v=gMny(m[1]);return v?v.sv:null};
- return doc._tot={op:g("opening[^\\S\\n]*bal(?:ance)?"),cl:g("closing[^\\S\\n]*bal(?:ance)?"),td:g("total[^\\S\\n]*(?:debits?|withdrawals?)"),tc:g("total[^\\S\\n]*(?:credits?|deposits?)")}}
+ return{op:g("opening[^\\S\\n]*bal(?:ance)?"),cl:g("closing[^\\S\\n]*bal(?:ance)?"),td:g("total[^\\S\\n]*(?:debits?|withdrawals?)"),tc:g("total[^\\S\\n]*(?:credits?|deposits?)")}}
 /* the extra transactions one reading has over another are a totals / opening / closing line read as a transaction: that reading is not fuller */
 function junkX(A,B,TT){try{const cols=R=>{const h=R.find(isH)||[],ix=re=>h.findIndex(c=>re.test(c));return{h,d:ix(/date/i),n:ix(/narr|narat|desc|partic|remark|detail/i),dr:ix(/debit|withdraw|dr\b/i),cr:ix(/credit|deposit|cr\b/i),b:ix(/balance|bal\b/i)}},
   a=cols(A),b=cols(B);if(a.d<0||b.d<0)return false;const key=(r,c)=>[pd(r[c.d]||""),num(r[c.dr]).toFixed(2),num(r[c.cr]).toFixed(2)].join("|"),have=new Map();
@@ -2033,10 +2146,10 @@ function covCk(R,o){if(!o||(o.td==null&&o.tc==null))return 0;const hi=R.findInde
  const h=R[hi],ix=re=>h.findIndex(c=>re.test(c)),dr=ix(/debit|withdraw|dr\b/i),cr=ix(/credit|deposit|cr\b/i),am=ix(/^amount$/i),want=(o.td||0)+(o.tc||0);
  let s=0;R.slice(hi+1).forEach(r=>{s+=dr>=0||cr>=0?(dr>=0?num(r[dr]):0)+(cr>=0?num(r[cr]):0):am>=0?num(r[am]):0});
  return want>0&&s<want*.5?1:0}/* the rows read add up to less than half of the printed totals: transactions are missing */
-function endCk(R,o){if(!o)return 0;
+function endCk(R,o,ocr){if(!o)return 0;
  const hi=R.findIndex(isH);if(hi<0)return 0;const h=R[hi],ix=re=>h.findIndex(c=>re.test(c)),dI=ix(/date/i),dr=ix(/debit|withdraw|dr\b/i),cr=ix(/credit|deposit|cr\b/i),bl=ix(/balance|bal\b/i);
  if(dI<0||dr<0||cr<0||bl<0)return 0;let T=R.slice(hi+1).filter(r=>pd(r[dI]||""));if(T.length<2)return 0;if(pd(T[0][dI])>pd(T[T.length-1][dI]))T=[...T].reverse();
- const S=r=>num(r[cr])-num(r[dr]),B=r=>String(r[bl]||"").trim()?sbv(r[bl]):null,e=(a,b)=>Math.abs(Math.abs(a)-Math.abs(b))<=.011,f=x=>Math.abs(x).toFixed(2);
+ const S=r=>num(r[cr])-num(r[dr]),B=r=>String(r[bl]||"").trim()?sbv(r[bl]):null,e=(a,b)=>Math.abs(Math.abs(a)-Math.abs(b))<=.011||!!ocr&&(([x,y])=>{let i=0;while(i<x.length&&i<y.length&&x[i]==y[i])i++;const p=x.slice(i+1),q=y.slice(i+1);return p==q||x.slice(i)==q||p==y.slice(i)})([Math.abs(a).toFixed(2).replace(".",""),Math.abs(b).toFixed(2).replace(".","")]),f=x=>Math.abs(x).toFixed(2);/* OCR: one digit misread, missed or extra in a printed total is not a missing row */
  const b0=B(T[0]),bz=B(T[T.length-1]),sd=T.reduce((a,r)=>a+num(r[dr]),0),sc=T.reduce((a,r)=>a+num(r[cr]),0),ck=[];
  if(o.op!=null&&b0!=null)ck.push([e(b0-S(T[0]),o.op),T[0],"The opening balance printed on the statement ("+f(o.op)+") does not lead to this first transaction: transactions may be missing before it"]);
  if(o.cl!=null&&bz!=null)ck.push([e(bz,o.cl),T[T.length-1],"The closing balance printed on the statement ("+f(o.cl)+") does not match this last transaction: transactions may be missing after it"]);
@@ -2056,13 +2169,46 @@ function ocrNar(s){s=String(s||"");
  s=s.replace(/\b([A-Z]{2,}[01][A-Z]*)\b/g,(m,w)=>{const t=w.replace(/1/g,"I").replace(/0/g,"O");return GWD.has(t)?t:m});/* PILLA1 */
  s=s.replace(/\b([A-Z]{2,})\d(?=[\/\-])/g,(m,w)=>GWD.has(w)&&!GWD.has(m)?w:m);/* UPI1/ */
  s=s.replace(/\b([A-Z]{5,})\b/g,(m,w)=>{if(GWD.has(w))return m;const c=new Set();for(let i=0;i<w.length;i++){const u=w.slice(0,i)+w.slice(i+1);if(GWD.has(u))c.add(u)}return c.size==1?[...c][0]:m});/* PILLALI */
- return s}
+ s=s.replace(/(^|[\s\/\-])\|([A-Z]{2,})/g,"$1I$2").replace(/([A-Z])\|([A-Z])/g,"$1I$2");/* | read for I */ s=s.replace(/\b([A-Z]{3,})V([A-Z]{4})\b/g,(m,a,b)=>GWD.has(a+"I")&&(IFP.test(b)||GWD.has(b))?a+"I/"+b:m);/* PILLAVICIC -> PILLAI/ICIC */ return s}
+/* OCR narrations: a statement repeats its words (payee names, banks, references). A word broken by a line wrap ("SING H", "48034547 0574")
+   is joined when the joined word is known (the word list, or printed whole elsewhere in this statement) and its parts are not both words;
+   a one-letter misread ("lnt", "MOHAMMEO") takes the spelling of the word list or of this statement when exactly one fits. */
+const VCL=(()=>{const m=new Map();"1Il|!i,0OoDQ,5Ss,8B,2Zz,6G".split(",").forEach((g,k)=>[...g].forEach(c=>m.set(c,k)));return m})();
+function vocFix(R){try{const i0=R.findIndex(isH);if(i0<0)return R;const ni=R[i0].findIndex(x=>/narr|narat|desc|partic|remark|detail/i.test(x));if(ni<0)return R;
+ const rows=R.slice(i0+1).filter(r=>Array.isArray(r)&&typeof r[ni]=="string"&&r[ni].trim());if(rows.length<3)return R;
+ const runs=t=>t.match(/[A-Za-z0-9]+/g)||[],cnt=new Map(),shp=new Map(),sh=w=>w.toUpperCase().replace(/\d/g,"9");
+ rows.forEach(r=>runs(r[ni]).forEach(w=>{const k=w.toUpperCase();cnt.set(k,(cnt.get(k)||0)+1);if(/\d/.test(w))shp.set(sh(w),(shp.get(sh(w))||0)+1)}));
+ const c=w=>cnt.get(w.toUpperCase())||0,wd=w=>w.length>1&&GWD.has(w.toUpperCase())||/^[AI]$/i.test(w)||c(w)>=2,
+  jn=(a,b,t)=>{const J=(a+b).toUpperCase();if(/\d/.test(J)){if(!/\d/.test(a)&&!/^X+$/i.test(a)||!/\d/.test(b))return false;if(/^\d+$/.test(J)&&J.length==12&&a.length<12&&b.length<12&&/UPI|IMPS|MMT|P2[AM]|RRN/i.test(t))return true;/* a 12-digit UPI / IMPS reference */const n=shp.get(sh(J))||0;return n>=2&&n>Math.max(shp.get(sh(a))||0,shp.get(sh(b))||0)}
+   return(J.length>=4||J.length==3&&(a.length==1||b.length==1)&&GWD.has(J))&&(GWD.has(J)||c(J)>=1)&&!(wd(a)&&wd(b))};
+ rows.forEach(r=>{const P=r[ni].split(" ");for(let i=0;i+1<P.length;i++){const a=(P[i].match(/[A-Za-z0-9]+$/)||[""])[0],b=(P[i+1].match(/^[A-Za-z0-9]+/)||[""])[0];
+   if(a&&b&&jn(a,b,r[ni])){P.splice(i,2,P[i]+P[i+1]);i--}}
+  {const j=P.join(" "),t=j.replace(/(?:\s+(?:[^A-Za-z0-9\s@]+|[a-z]{1,2}))+\s*$/,"");if(t!=j&&(t.match(/[A-Za-z]/g)||[]).length>=4&&/[A-Z]{3}/.test(t)&&!/(^|[\s\/\-])([A-Z][a-z]{2,}|[a-z]{3,})(?=$|[\s\/\-])/.test(t)){/* not when the narration has ordinary small-letter words: a short end is then printed text ("Sent u") */P.length=0;P.push(...t.split(" "))}}/* stray marks at the end */
+  r[ni]=P.join(" ").replace(/[A-Za-z0-9]+/g,w=>{if(w.length<3||wd(w)||/\d.*\d/.test(w))return w;const U=w.toUpperCase(),hit=new Map();
+   for(let i=0;i<w.length;i++){const k=VCL.get(w[i]);if(k==null)continue;for(const[ch,k2]of VCL)if(k2===k&&ch.toUpperCase()!=U[i]){const v=U.slice(0,i)+ch.toUpperCase()+U.slice(i+1);if(/^[A-Z]+$/.test(v)&&(GWD.has(v)||(cnt.get(v)||0)>=3))hit.set(v,i)}}
+   if(hit.size!=1)return w;const[[v,i]]=[...hit],lo=/[a-z]/.test(w.slice(0,i)+w.slice(i+1))&&!/[A-Z]/.test(w.slice(0,i)+w.slice(i+1));
+   return w.slice(0,i)+(lo&&i>0?v[i].toLowerCase():v[i])+w.slice(i+1)})})}catch(e){}return R}
+/* two OCR engines: each narration of the result against the other engine's reading of the same row (date, amounts, balance);
+   when they differ a little, the one that reads cleaner stays (known words, no fragments, no stray marks or letter/digit mix-ups) */
+function nVote(R,C,c){try{const pe=/PaddleOCR/.test(c.src),sc=z=>z.v.n-z.v.bad-z.v.nw,O=C.filter(z=>z!==c&&z.R&&/OCR/.test(z.src)&&/PaddleOCR/.test(z.src)!==pe&&z.v&&z.v.n).sort((a,b)=>sc(b)-sc(a))[0];if(!O)return R;
+ const cols=X=>{const i=X.findIndex(isH);if(i<0)return null;const h=X[i],ix=re=>h.findIndex(x=>re.test(x));return{i,d:ix(/date/i),n:ix(/narr|narat|desc|partic|remark|detail/i),dr:ix(/debit|withdraw|dr\b/i),cr:ix(/credit|deposit|cr\b/i),b:ix(/balance|bal\b/i)}},
+  A=cols(R),B0=cols(O.R);if(!A||!B0||A.n<0||B0.n<0||A.d<0||B0.d<0)return R;
+ const OB=vocFix(O.R.map((r,k)=>{if(k<=B0.i||!Array.isArray(r))return r;const q=r.slice();q[B0.n]=ocrNar(r[B0.n]);return q})),B=cols(OB),
+  key=(r,K)=>[pd(r[K.d]||""),K.dr>=0?num(r[K.dr]).toFixed(2):"",K.cr>=0?num(r[K.cr]).toFixed(2):"",K.b>=0&&String(r[K.b]||"").trim()?sbv(r[K.b]).toFixed(2):""].join("|"),M=new Map();
+ OB.slice(B.i+1).forEach(r=>{if(Array.isArray(r)&&pd(r[B.d]||"")){const k=key(r,B);M.set(k,M.has(k)?null:r)}});/* a key read twice is not used */
+ const cnt=new Map();R.slice(A.i+1).forEach(r=>{if(Array.isArray(r))(String(r[A.n]||"").match(/[A-Za-z0-9]+/g)||[]).forEach(w=>{const k=w.toUpperCase();cnt.set(k,(cnt.get(k)||0)+1)})});
+ const q=s=>{let v=0;for(const w of String(s).match(/[A-Za-z0-9]+/g)||[]){const U=w.toUpperCase();if(/^\d+$/.test(w))v+=.5;else if(GWD.has(U)&&U.length>2||(cnt.get(U)||0)>=2&&U.length>2)v+=1;else if(w.length<=2)v-=1;
+   else if(/[A-Za-z][01][A-Za-z]|^[01][A-Za-z]{2,}|[A-Z]l[A-Z]|^l[A-Z]/.test(w))v-=1}return v-2*(String(s).match(/[|\[\]{}§~^`¦]/g)||[]).length},
+  lev=(a,b)=>{let p=Array.from({length:b.length+1},(_,j)=>j);for(let i=1;i<=a.length;i++){const r=[i];for(let j=1;j<=b.length;j++)r[j]=Math.min(p[j]+1,r[j-1]+1,p[j-1]+(a[i-1]==b[j-1]?0:1));p=r}return p[b.length]};
+ R.slice(A.i+1).forEach(r=>{if(!Array.isArray(r)||!pd(r[A.d]||""))return;const o=M.get(key(r,A));if(!o)return;const a=String(r[A.n]||""),b=String(o[B.n]||"");if(!b.trim()||a==b)return;
+  const ra=a.match(/[A-Za-z0-9]+/g)||[],rb=b.match(/[A-Za-z0-9]+/g)||[];if(ra.length!=rb.length)return;const kn=w=>{const U=w.toUpperCase();return U.length>2&&!/\d/.test(U)&&(GWD.has(U)||(cnt.get(U)||0)>=2)},fix=new Map();let bad=0;ra.forEach((w,k)=>{const v=rb[k];if(w==v)return;if(kn(v)&&!kn(w))fix.set(k,v);else if(kn(w)&&!kn(v))bad++});if(fix.size&&!bad){let k=-1;r[A.n]=a.replace(/[A-Za-z0-9]+/g,w=>{k++;return fix.has(k)?fix.get(k):w})}});/* only misread words, same words in the same order */
+}catch(e){}return R}
 async function pdfRows(f){const doc=IMG.test(f.name)?await imgDoc(f):await openPdf(f),C=[],errs=[];PG.go("text","Reading page text…");window.curPdf=doc;let noAI=false,pre="";
- let TOT=null;
- const tryR=(R,src)=>{const v=chk(R);if(!/OCR/.test(src)){const z=endCk(R,TOT);if(z){v.bad+=z;v.end=z}}if(covCk(R,TOT)){v.bad+=Math.max(1,v.n);v.end=v.end||1}C.push({R,v,src});return v.n>0&&!v.end&&v.bad<=Math.floor(v.n*.02)&&v.nw<=Math.floor(v.n*.1)};
+ let TOT=null,OT=null,DLC=0;
+ const tryR=(R,src)=>{const v=chk(R),oq=/OCR/.test(src),TT=oq&&OT?OT:TOT;{const z=!oq?endCk(R,TOT):TT===OT?endCk(R,OT,1):0;if(z){v.bad+=z;v.end=z}}if(oq&&DLC>=4&&v.n<DLC*.4){v.bad+=DLC-v.n;v.end=v.end||1;const h0=R.findIndex(isH),R0=R.find((r,k)=>k>h0&&Array.isArray(r)&&r.length>2);if(R0)(R0.fl=R0.fl||[]).push("Only "+v.n+" transaction(s) were read, but the photo or scan shows about "+DLC+" lines that begin with a date: transactions may be missing. Compare with the statement (🔍)")}/* too few rows for the dates on the page */if(covCk(R,TT)){v.bad+=Math.max(1,v.n);v.end=v.end||1}C.push({R,v,src});return v.n>0&&!v.end&&v.bad<=Math.floor(v.n*.02)&&v.nw<=Math.floor(v.n*.1)};
  const fin=(c,pre)=>{const v=c.v;pipeNote=(LY?"[Layout: "+LY.name+"] ":"")+(pre||"")+`[${c.src}] ${v.n} rows`+(v.nw?`, ⚠ ${v.nw} narration(s) empty or unclear: check Narration`:"")+(v.fx?`, ${v.fx} auto-corrected using the balance chain`:"")+(v.bad?`, ⚠ ${v.bad} row(s) could not be verified: review the ✗ rows`:v.ver?" ✓ all balances reconcile":" (no balance column found, so amounts could not be verified: please review)");return c.R};
- const ocDoc=(d,oc)=>({isOcr:true,numPages:d.numPages,ocrRegion:(p,...a)=>ocrCols(d,p,...a),getPage:async p=>{const g=await d.getPage(p);return{getViewport:(...a)=>g.getViewport(...a),render:(...a)=>g.render(...a),getTextContent:async()=>({items:(oc[p-1]||[]).map(w=>({str:w.s,transform:[1,0,0,1,w.x,w.y],width:w.r-w.x,height:8,c:w.c}))})}}});
- const ocrRun=async(oc,src)=>{oc=oc.map(p=>{const W=p||[],pc=W.map(w=>(w.r-w.x)/Math.max(1,String(w.s).length)).filter(v=>v>0).sort((a,b)=>a-b),md=pc.length?pc[pc.length>>1]:0;const N=/^[eEmMcCnNwW_\-\u2014~=.]{1,5}$/,K=md?W.filter(w=>(w.r-w.x)/Math.max(1,String(w.s).length)<=md*4):W,G=new Map();K.forEach(w=>{const k=Math.round(w.y/3);(G.get(k)||G.set(k,[]).get(k)).push(w)});return K.filter(w=>{const k=Math.round(w.y/3),L=[...(G.get(k-1)||[]),...(G.get(k)||[]),...(G.get(k+1)||[])].filter(v=>Math.abs(v.y-w.y)<3);return!L.every(v=>N.test(String(v.s)))})});/* ruled lines read as wide fake words, and lines made only of such artefacts */DMO=dmoFind(oc.map(p=>(p||[]).map(w=>w.s).join(" ")).join("\n"));if(!pipePer&&oc[0])pipePer=perFind(oc[0].map(w=>w.s).join(" "));if(!LY&&oc[0])LY=blFind(oc[0],true);if(LY&&LY.parse){try{if(tryR(await LY.parse(ocDoc(doc,oc)),"Layout: "+LY.name+" ["+src+"]"))return true;errs.push("Layout "+LY.name+" did not reconcile on "+src)}catch(e){errs.push("Layout "+LY.name+" on "+src+": "+e.message)}}try{if(tryR(await gridRows(ocDoc(doc,oc)),"Column reader ["+src+"]"))return true}catch(e){errs.push("Columns on "+src+": "+e.message)}try{if(tryR(await chainRows(ocDoc(doc,oc)),"Balance-chain reader ["+src+"]"))return true}catch(e){errs.push("Chain on "+src+": "+e.message)}return tryR(await pdfText(doc,oc),src)};/* OCR words: the column reader first (it keeps each word in its own column), then the balance-chain reader *//* generic reader runs last so the next OCR pass still starts when it fails *//* OCR: saved layout first (on OCR words), generic reader as fallback */
+ const ocDoc=(d,oc)=>({isOcr:true,numPages:d.numPages,ocrRegion:(p,...a)=>ocrCols(d,p,...a),getPage:async p=>{const g=await d.getPage(p);return{getViewport:(...a)=>g.getViewport(...a),render:(...a)=>g.render(...a),getTextContent:async()=>({items:(oc[p-1]||[]).map(w=>({str:w.s,transform:[1,0,0,1,w.x,w.y],width:w.r-w.x,height:w.h?Math.min(14,Math.max(6,w.h)):8,c:w.c}))})}}});
+ const ocrRun=async(oc,src)=>{oc=oc.map(p=>{const W=p||[],pc=W.map(w=>(w.r-w.x)/Math.max(1,String(w.s).length)).filter(v=>v>0).sort((a,b)=>a-b),md=pc.length?pc[pc.length>>1]:0;const N=/^[eEmMcCnNwW_\-\u2014~=.]{1,5}$/,K=md?W.filter(w=>(w.r-w.x)/Math.max(1,String(w.s).length)<=md*4):W,G=new Map();K.forEach(w=>{const k=Math.round(w.y/3);(G.get(k)||G.set(k,[]).get(k)).push(w)});return K.filter(w=>{const k=Math.round(w.y/3),L=[...(G.get(k-1)||[]),...(G.get(k)||[]),...(G.get(k+1)||[])].filter(v=>Math.abs(v.y-w.y)<3);return!L.every(v=>N.test(String(v.s)))})});/* ruled lines read as wide fake words, and lines made only of such artefacts */{let n=0;for(const W of oc){const ls=[];for(const w of W||[]){const l=ls.find(l=>Math.abs(l.y-w.y)<Math.max(2,(w.h||6)*.5));if(l)l.w.push(w);else ls.push({y:w.y,w:[w]})}for(const l of ls){const t=l.w.sort((a,b)=>a.x-b.x).slice(0,5).map(w=>w.s);if(t.some((_,i)=>[1,2,3].some(k=>i+k<=t.length&&/^(?:\d{1,2}[\/\-.](?:\d{1,2}|[A-Za-z]{3,9})[\/\-.,]\d{2,4}|\d{1,2}\s[A-Za-z]{3,9}\s\d{2,4}|\d{4}[\/\-.]\d{1,2}[\/\-.]\d{1,2}|\d{1,2}[A-Za-z]{3}\d{2,4})$/.test(t.slice(i,i+k).join(" ")))))n++}}DLC=Math.max(DLC,n)}/* lines that begin with a date */{const t=totTxt(ocrTxt(oc));if(Object.values(t).some(x=>x!=null)){OT=OT||{};for(const k in t)if(OT[k]==null)OT[k]=t[k]}}/* totals printed on the photo or scan */DMO=dmoFind(oc.map(p=>(p||[]).map(w=>w.s).join(" ")).join("\n"));if(!pipePer&&oc[0])pipePer=perFind(oc[0].map(w=>w.s).join(" "));if(!LY&&oc[0])LY=blFind(oc[0],true);if(LY&&LY.parse){try{if(tryR(await LY.parse(ocDoc(doc,oc)),"Layout: "+LY.name+" ["+src+"]"))return true;errs.push("Layout "+LY.name+" did not reconcile on "+src)}catch(e){errs.push("Layout "+LY.name+" on "+src+": "+e.message)}}try{if(tryR(await gridRows(ocDoc(doc,oc)),"Column reader ["+src+"]"))return true}catch(e){errs.push("Columns on "+src+": "+e.message)}try{if(tryR(await chainRows(ocDoc(doc,oc)),"Balance-chain reader ["+src+"]"))return true}catch(e){errs.push("Chain on "+src+": "+e.message)}return tryR(await pdfText(doc,oc),src)};/* OCR words: the column reader first (it keeps each word in its own column), then the balance-chain reader *//* generic reader runs last so the next OCR pass still starts when it fails *//* OCR: saved layout first (on OCR words), generic reader as fallback */
  const weak=c=>!c||c.v.n==0||c.v.bad>0||c.v.nw>0;
  const pick=()=>C.filter(c=>c.v.n).sort((x,y)=>(y.v.n-y.v.bad-y.v.nw)-(x.v.n-x.v.bad-x.v.nw))[0];
  let ok=false;$("msg").textContent="Reading PDF text...";if(!IMG.test(f.name))try{TOT=await stTot(doc)}catch(e){}
@@ -2080,7 +2226,9 @@ async function pdfRows(f){const doc=IMG.test(f.name)?await imgDoc(f):await openP
  if(!ok&&!txtGood){try{$("msg").textContent="Text layer not reliable, trying OCR...";PG.go("ocr","Text layer isn’t reliable · switching to OCR · warming up the engine…");if(await ocrRun(await ocrL(doc),"OCR")){ok=true;pre="Used OCR. "}}catch(e){errs.push("OCR: "+e.message)}}
  if(!ok&&C.length&&C[C.length-1].src=="OCR"){try{$("msg").textContent="Trying a second OCR pass with different settings...";PG.go("ocr2","Second OCR pass with different settings…");if(await ocrRun(await ocrL(doc,3,2,{tessedit_pageseg_mode:"11",preserve_interword_spaces:"1"}),"OCR 2nd pass")){ok=true;pre="Used OCR (second pass). "}}catch(e){errs.push("OCR 2nd pass: "+e.message)}}
  if(!ok&&C.length&&C[C.length-1].src=="OCR 2nd pass"){try{$("msg").textContent="Trying a third OCR pass with different settings...";PG.go("ocr2","Second OCR pass with different settings…");if(await ocrRun(await ocrL(doc,4,false,{preserve_interword_spaces:"1"}),"OCR 3rd pass")){ok=true;pre="Used OCR (third pass). "}}catch(e){errs.push("OCR 3rd pass: "+e.message)}}
- const rmk=(c,R)=>/OCR/.test(c.src)?xNar(R.map((r,k)=>{if(!k||!Array.isArray(r)||typeof r[1]!="string")return r;const q=r.slice();Object.assign(q,r);q[1]=ocrNar(r[1]);return q}),C,c):refMark(doc,R).then(R2=>ownMark(doc,R2,C,c)).then(R3=>xNar(R3,C,c));
+ if(window.PADDLE&&IMG.test(f.name)&&C.some(c=>/OCR/.test(c.src))){try{const TK=ok?C[C.length-1]:null;$("msg").textContent="Reading the photo with the second OCR engine...";PG.go("ocr2","Second OCR engine…");const okP=await ocrRun(await ocrL(doc,3,false,{paddle:1}),"OCR PaddleOCR"),PL=C[C.length-1],pOK=okP&&PL&&/PaddleOCR/.test(PL.src)&&!weak(PL);if(TK&&(!weak(TK)||!pOK)){C.splice(C.indexOf(TK),1);C.push(TK)}else if(!TK&&okP){ok=true;pre="Used OCR (second engine). "}}catch(e){errs.push("OCR engine 2: "+e.message)}}else if(!window.PADDLE&&IMG.test(f.name)&&window.pdHint)pdHint();/* suggest the optional photo reader *//* photos: a second OCR engine reads too; its rows can fill the first one's gaps (merge below) and its narrations are voted (nVote) */
+ if(C.some(c=>/OCR/.test(c.src))&&(!ok||weak(C[C.length-1]))){try{const M=ocrMerge(C,OT);if(M&&tryR(M.R,M.src)){ok=true;pre="Used OCR (rows checked across passes). "}}catch(e){errs.push("Merge: "+e.message)}}/* rows from several OCR passes */
+ const rmk=(c,R)=>/OCR/.test(c.src)?xNar(nVote(vocFix(R.map((r,k)=>{if(!k||!Array.isArray(r)||typeof r[1]!="string")return r;const q=r.slice();Object.assign(q,r);q[1]=ocrNar(r[1]);return q})),C,c),C,c):refMark(doc,R).then(R2=>ownMark(doc,R2,C,c)).then(R3=>xNar(R3,C,c));
  if(ok&&!weak(C[C.length-1]))return rmk(C[C.length-1],fin(C[C.length-1],pre));
  /* not everything verified: offer to convert the statement to CSV yourself (nothing is sent from this tool) */
  {const b0=pick(),tried=[...new Set(C.map(c=>c.src))].join(" and ")||"PDF text",L=[];
@@ -2111,12 +2259,12 @@ async function refMark(doc,R){try{const RX=/(?<![0-9A-Za-z])\d{12}(?![0-9@])/g,R
    (a few scattered disagreements are flagged; a reader that differs on many rows is the weaker one for this layout and is ignored).
    Flags rows for review only; nothing is changed. ---- */
 /* a fallback reader won: compare its narrations with the column reader's, row by row (same date, amount and balance) */
-function xNar(R,C,c){try{if(!R||/^Column reader/.test(c.src))return R;const oc=/OCR/.test(c.src),cc=C.filter(z=>z!==c&&/^Column reader/.test(z.src)&&/OCR/.test(z.src)==oc).pop();if(!cc){if(oc&&/Balance-chain|^OCR/.test(c.src)){const i0=R.findIndex(isH);R.slice(i0+1).forEach(r=>{if(Array.isArray(r)&&r.length>2)(r.fl=r.fl||[]).push("Read from a photo or scan without its columns: check the narration with the original (🔍)")})}return R}const nf=t=>oc?ocrNar(t):t;
+function xNar(R,C,c){try{if(!R||/^Column reader/.test(c.src))return R;const oc=/OCR/.test(c.src),cc=C.filter(z=>z!==c&&/^Column reader/.test(z.src)&&/OCR/.test(z.src)==oc).pop();if(!cc){if(oc&&/Balance-chain|^OCR|^PDF text/.test(c.src)){const i0=R.findIndex(isH),t=oc?"Read from a photo or scan without its columns: check the narration with the original (🔍)":"Read without the statement's columns (the column reader could not read this layout): check the narration with the PDF (🔍)";R.slice(i0+1).forEach(r=>{if(Array.isArray(r)&&r.length>2)(r.fl=r.fl||[]).push(t)})}return R}const nf=t=>oc?ocrNar(t):t;
  const pick=R0=>{const i0=R0.findIndex(isH),H=R0[i0]||[],f=re=>H.findIndex(x=>re.test(x)),d=Math.max(0,f(/date/i)),n=f(/narr|narat|desc|partic|remark|detail/i),dr=f(/debit|withdraw|dr\b/i),cr=f(/credit|deposit|cr\b/i),bl=f(/balance|bal\b/i);
   return{n,X:R0.slice(i0+1).filter(r=>Array.isArray(r)&&r.length>2&&pd(r[d]||"")),k:r=>{const a=Math.abs(num(r[dr])||num(r[cr])||0),b=bl<0?null:sbv(r[bl]);return pd(r[d])+"|"+a.toFixed(2)+"|"+(b==null?"":Math.abs(b).toFixed(2))}}};
  const A=pick(R),B=pick(cc.R);if(A.n<0||B.n<0||!A.X.length)return R;const M=new Map();B.X.forEach(r=>{const k=B.k(r);(M.get(k)||M.set(k,[]).get(k)).push(r)});
  const sf=s=>String(s||"").toLowerCase().replace(/\s+/g,"");let hit=0;A.X.forEach(r=>{if((M.get(A.k(r))||[]).length)hit++});if(hit<A.X.length*.6){if(oc)A.X.forEach(r=>(r.fl=r.fl||[]).push("Read from a photo or scan without its columns: check the narration with the original (🔍)"));return R}/* not the same rows: no comparison */
- A.X.forEach(r=>{const L=M.get(A.k(r));if(!L||L.length!==1)return;const t=nf(String(L[0][B.n]||"").trim());if(!t||sf(t)==sf(r[A.n]))return;
+ A.X.forEach(r=>{const L=M.get(A.k(r));if(!L||L.length!==1){(r.fl=r.fl||[]).push("Read by a fallback reader and not confirmed by the column reader: check the narration with the PDF (🔍)");return}const t=nf(String(L[0][B.n]||"").trim());if(!t||sf(t)==sf(r[A.n]))return;
   r[A.n]=t;(r.fl=r.fl||[]).push("Two readers read this narration differently; the column reader's reading is shown: compare it with the PDF (🔍)")});
 }catch(e){}return R}
 async function ownMark(doc,R,C,c){try{
@@ -2336,11 +2484,12 @@ async function pgRules(pg){/* horizontal ruled lines of a page (table borders, r
 async function pgWords(pg){try{
  const O=pdfjsLib.OPS,ol=pg._ol||(pg._ol=await pg.getOperatorList()),G=[],stk=[];
  const mul=(a,b)=>[a[0]*b[0]+a[2]*b[1],a[1]*b[0]+a[3]*b[1],a[0]*b[2]+a[2]*b[3],a[1]*b[2]+a[3]*b[3],a[0]*b[4]+a[2]*b[5]+a[4],a[1]*b[4]+a[3]*b[5]+a[5]];
- let m=[1,0,0,1,0,0],t={fm:[.001,0,0,.001,0,0],fs:0,tc:0,tw:0,th:1,tl:0,ts:0},tm=[1,0,0,1,0,0],tlm=[1,0,0,1,0,0];const fmc={};
+ let m=[1,0,0,1,0,0],t={fm:[.001,0,0,.001,0,0],fs:0,tc:0,tw:0,th:1,tl:0,ts:0},tm=[1,0,0,1,0,0],tlm=[1,0,0,1,0,0];const fmc={};let ROT=0;
  const show=a=>{const M=mul(m,tm),sy=Math.hypot(M[2],M[3])||1;
   for(const q of a){if(typeof q=="number"){tm=mul(tm,[1,0,0,1,-q/1000*t.fs*t.th,0]);continue}if(!q)continue;
    const w0=(q.width||0)*t.fm[0],adv=w0*t.fs*t.th,M2=mul(m,tm),x0=M2[2]*t.ts+M2[4],y0=M2[3]*t.ts+M2[5],u=q.unicode||"";
-   G.push({c:u,x:x0,r:x0+M2[0]*adv,y:y0,h:Math.abs(t.fs*sy),sp:!!q.isSpace||/^\s+$/.test(u)});
+   if(Math.abs(M2[1])>Math.abs(M2[0])*.05||M2[0]<0){if(u.trim())ROT++}/* rotated text: a watermark, not part of the table */
+   else G.push({c:u,x:x0,r:x0+M2[0]*adv,y:y0,h:Math.abs(t.fs*sy),sp:!!q.isSpace||/^\s+$/.test(u)});
    tm=mul(tm,[1,0,0,1,(w0*t.fs+t.tc+(q.isSpace?t.tw:0))*t.th,0])}};
  for(let i=0;i<ol.fnArray.length;i++){const f=ol.fnArray[i],a=ol.argsArray[i];
   if(f==O.save)stk.push([m,{...t}]);else if(f==O.restore){const z=stk.pop();if(z){m=z[0];t=z[1]}}else if(f==O.transform)m=mul(m,a);
@@ -2357,11 +2506,11 @@ async function pgWords(pg){try{
   else if(f==O.nextLineSetSpacingShowText){t.tw=a[0];t.tc=a[1];tlm=mul(tlm,[1,0,0,1,0,-t.tl]);tm=tlm;show(a[2])}}
  if(!G.length)return null;
  G.sort((a,b)=>b.y-a.y||a.x-b.x);const L=[];for(const g of G){const l=L.find(l=>Math.abs(l.y-g.y)<Math.max(1,Math.min(l.h,g.h)*.3));if(l)l.g.push(g);else L.push({y:g.y,h:g.h,g:[g]})}
- const W=[];for(const l of L){l.g.sort((a,b)=>a.x-b.x);let w=null,pv=null;
-  for(const g of l.g){if(pv&&g.c==pv.c&&Math.abs(g.x-pv.x)<g.h*.1)continue;/* text drawn twice (bold effect) */
+ const W=[];let DUP=ROT;for(const l of L){l.g.sort((a,b)=>a.x-b.x);let w=null,pv=null;
+  for(const g of l.g){if(pv&&g.c==pv.c&&Math.abs(g.x-pv.x)<g.h*.1){DUP++;continue}/* text drawn twice (bold effect) */
    if(g.sp||!g.c){w=null;pv=g;continue}
    if(w&&pv&&!pv.sp&&g.x-pv.r<=g.h*.22&&g.x-pv.r>=-g.h*.5){w.s+=g.c;w.r=Math.max(w.r,g.r)}else{w={s:g.c,x:g.x,r:g.r,y:l.y,h:l.h,f:g.r-g.x};W.push(w)}pv=g}}
- return W.filter(w=>w.s.trim())}catch(e){return null}}
+ const W2=W.filter(w=>w.s.trim());W2.dup=DUP;return W2}catch(e){return null}}
 /* words that are whole words in narrations (English, banking, business, Indian banks, places and names): used only to decide whether a
    narration line that wraps exactly at the column edge was cut at a space or inside a word */
 const GWD=new Set(("DEP DEPO DAIRY A AN THE OF TO FOR BY FROM IN ON AT AND OR WITH NO NOT IS AS IT BE OUR YOUR MY SELF OWN NEW OLD ALL ANY PER VIA INTO OUT UP OFF BACK DUE NET LESS MORE OTHER OTHERS ONLINE OFFLINE ONE TWO "+
@@ -2409,7 +2558,7 @@ async function gridRows(doc){window._gd=[];
  const PR=[],SRS=/(?:month(?:ly)?|sub|grand)[\s-]*total|opening\s*bal|bal(?:ance)?\s*b\/?f|\bb\/f\b|brought\s*forward|carried\s*forward|\bc\/f\b|closing\s*bal/i;
  for(let p=1;p<=doc.numPages;p++){
   const pg=await doc.getPage(p),its=(await pg.getTextContent()).items.filter(i=>i.str&&i.str.trim());let ws=doc.isOcr?null:await pgWords(pg);
-  const nc=its.reduce((a,i)=>a+i.str.replace(/\s/g,"").length,0);if(ws&&ws.reduce((a,w)=>a+w.s.length,0)<nc*.9)ws=null;/* glyph count must match the text layer */
+  const nc=its.reduce((a,i)=>a+i.str.replace(/\s/g,"").length,0);if(ws&&ws.reduce((a,w)=>a+w.s.length,0)+(ws.dup||0)<nc*.9)ws=null;/* glyph count must match the text layer (letters drawn twice for bold count once in the words) */
   if(!ws){ws=[];its.forEach((i,ii)=>{const x=i.transform[4],y=i.transform[5],r=x+(i.width||0),h=i.height>0?i.height:Math.abs(i.transform[3])||8,n=i.str.length;let o=0;
    for(const s of i.str.split(/\s+/).filter(Boolean)){const i0=i.str.indexOf(s,o),sp=o?i0-o:0;o=i0+s.length;ws.push({s,x:x+(r-x)*i0/n,r:x+(r-x)*o/n,y,h,it:ii,sp})}})}
   ws.sort((a,b)=>b.y-a.y||a.x-b.x);const L=[];
@@ -2561,7 +2710,7 @@ async function gridRows(doc){window._gd=[];
     if(one>=seg.length*.95&&withA==A.length){P.mode="spacing";seg.forEach((sg,si)=>{const ks=sg.filter(i=>AS.has(i)).map(i=>A.indexOf(i)),ls=sg.filter(i=>CS.has(i));
       if(ks.length==1){const a=A[ks[0]];seeA(ls.filter(i=>i<a&&BL[i].y-BL[a].y>(BL[a].h||8)*.5).length,ls.filter(i=>i>a&&BL[a].y-BL[i].y>(BL[a].h||8)*.5).length)}if(ls.length)P.grp.push({ks:ks.length?ks:si==0?[-1]:null,ls})})}}}
   if(!P.mode){P.mode="align";if(C0.length)P.grp.push({ks:A.map((_,k)=>k),ls:C0,page:true});seeA(C0.filter(i=>i<A[0]).length,C0.filter(i=>i>A[A.length-1]).length)}}
- const AL=ev.bottom>ev.top&&ev.bottom>=ev.both?"bottom":ev.both>ev.top?"middle":"top",EV=[ev.top,ev.bottom,ev.both].sort((a,b)=>b-a),ALW=EV[1]>=1&&EV[0]<EV[1]*1.5;window._gd.push({ev:{...ev},AL,ALW,modes:PS.map(P=>P.mode)});/* the statement shows two alignments about equally often */
+ let AL=ev.bottom>ev.top&&ev.bottom>=ev.both?"bottom":ev.both>ev.top?"middle":"top",EV=[ev.top,ev.bottom,ev.both].sort((a,b)=>b-a),ALW=EV[1]>=1&&EV[0]<EV[1]*1.5;window._gd.push({ev:{...ev},AL,ALW,modes:PS.map(P=>P.mode)});/* the statement shows two alignments about equally often */
  const KWS=/^(?:UPI|NEFT|IMPS|RTGS|POS|ATM|ATW|PCD|ACH|NACH|ECS|BY|TO|CHQ|CHEQUE|CASH|INT|SMS|MMT|BIL|BILL|TRF|TRANSFER|CLG|EMI|SALARY|INB|MOB|REV|NWD|REFUND|CASHBACK|IMPS)\b/i;
  const mid=(ks,ls,A,BL)=>{const a=ks.map(k=>A[k]),m=new Map(),amb=[],before=ls.filter(i=>i<a[0]);before.forEach(i=>m.set(i,ks[0]));let top=before.length?BL[before[0]].y:BL[a[0]].y,bad=0;
   for(let q=0;q<a.length;q++){const ya=BL[a[q]].y,gl=q+1<a.length?ls.filter(i=>i>a[q]&&i<a[q+1]):ls.filter(i=>i>a[a.length-1]);
@@ -2572,7 +2721,7 @@ async function gridRows(doc){window._gd=[];
     if(gd.length==1)bs=gd[0];else amb.push(ks[q],ks[q+1])}/* a tie: the split where the next transaction begins like a narration (UPI/, NEFT, ATM ...) wins */
    if(bd>BL[a[q]].h*.75)bad++;gl.forEach((i,z)=>m.set(i,z<bs?ks[q]:ks[q+1]));top=bs<gl.length?BL[gl[bs]].y:BL[a[q+1]].y}
   m.amb=amb;return bad>a.length*.25?null:m};
- for(const P of PS){P.amb=new Set();for(const G0 of P.grp){const{ks,ls}=G0,own=P.own,A=P.A,BL=P.BL,amb=P.amb;
+ const asg=()=>{for(const P of PS){P.amb=new Set();for(const G0 of P.grp){const{ks,ls}=G0,own=P.own,A=P.A,BL=P.BL,amb=P.amb;
   /* lines shared out between two or more transactions by the alignment alone, when the statement shows no clear alignment: both neighbours are uncertain */
   if(ks&&ks.length>1&&ALW&&ls.length)ls.forEach(i=>{let u=null,d=null;for(const k of ks){if(A[k]<i)u=k;else if(d==null)d=k}if(u!=null&&d!=null){amb.add(u);amb.add(d)}});
   if(!ks){ls.forEach(i=>{let k=-1;for(let q=0;q<A.length;q++)if(A[q]<i)k=q;own.set(i,k)});continue}/* outside every box: the transaction above */
@@ -2582,7 +2731,12 @@ async function gridRows(doc){window._gd=[];
   /* a line level with a date line (within half a line: a smaller font or a cell placed a little higher or lower) is on that line, whatever the sort order */
   const lvl=i=>ks.find(k=>Math.abs(BL[i].y-BL[A[k]].y)<=.5*Math.min(BL[i].h||8,BL[A[k]].h||8));
   if(AL=="bottom")ls.forEach(i=>{const v=lvl(i);if(v!=null){own.set(i,v);return}const k=ks.find(k=>A[k]>i);own.set(i,k!=null?k:ks[ks.length-1])});
-  else ls.forEach(i=>{const v=lvl(i);if(v!=null){own.set(i,v);return}let k=G0.page?-1:ks[0];for(const q of ks)if(A[q]<i)k=q;own.set(i,k)})}}
+  else ls.forEach(i=>{const v=lvl(i);if(v!=null){own.set(i,v);return}let k=G0.page?-1:ks[0];for(const q of ks)if(A[q]<i)k=q;own.set(i,k)})}}};
+ {const EVT=ev.top+ev.bottom+ev.both;if(EVT<=2&&PS.some(P=>P.mode=="align")&&PS.some(P=>P.grp.some(G=>G.ks&&G.ks.length>1))){/* one or two clues only: try each alignment; keep the one whose narrations begin like narrations (UPI/, NEFT, ATM ...) and do not run on into the next */
+   const O0=PS.map(P=>new Map(P.own)),TX=PS.map(P=>P.BL.map(l=>{try{const c=P.cells(l)[P.g.ni];return c&&c.length?String(T(c)).trim():""}catch(e){return""}})),tx=(P,i)=>TX[PS.indexOf(P)][i]||"",/* the narration cell of a line */sco=()=>{let s=0;for(const P of PS){const L=new Map();for(const G of P.grp)for(const i of G.ls){const k=P.own.get(i);if(k==null||k<0||!tx(P,i))continue;(L.get(k)||L.set(k,[]).get(k)).push(i)}
+     for(const ls of L.values()){ls.sort((a,b)=>a-b);if(KWS.test(tx(P,ls[0])))s++;for(let z=1;z<ls.length;z++)if(KWS.test(tx(P,ls[z]))&&!/[\/\-]$/.test(tx(P,ls[z-1])))s--;if(/[\/\-]$/.test(tx(P,ls[ls.length-1])))s-=.5}}return s};
+   const res=[];for(const a of[AL,...["top","middle","bottom"].filter(x=>x!=AL)]){AL=a;PS.forEach((P,j)=>{P.own=new Map(O0[j])});asg();res.push([a,sco()])}
+   AL=res.reduce((m,x)=>x[1]>m[1]+.5?x:m,res[0])[0];window._gd.push({alt:res,AL});PS.forEach((P,j)=>{P.own=new Map(O0[j])})}asg()}
  {let seen=false;for(const P of PS){if(!P.A.length)continue;if(!seen){seen=true;continue}if(P.mode=="rules")continue;/* boxes drawn by the statement already say which lines continue the page before */const a0=P.A[0],BL=P.BL,ya=BL[a0].y,mine=[...P.own].filter(([i,k])=>k===0).map(([i])=>i),
    up=mine.filter(i=>i<a0&&BL[i].y-ya>(BL[a0].h||8)*.5).sort((x,y)=>x-y);/* level with the date line (printed a little higher) is not above it */if(!up.length)continue;
   if(AL=="top"){up.forEach(i=>P.own.set(i,-1));continue}/* top aligned: nothing of a row sits above its date line */
@@ -2625,7 +2779,8 @@ async function gridRows(doc){window._gd=[];
     5) a line running to the edge: in a statement that cuts lines anywhere (nearly every wrapped line runs to the edge) words decide -
        two whole words (English, banking, business, place or name words, or words this statement uses whole) were separated, pieces
        that are not words (MOHAM|MED, TRANSFE|R, 4117399|3) were one; elsewhere only a known word split in two is joined. */
- const NW=rows.map(r=>[...r.nl.map(l=>(l.cg===r.ng?l.c:null)||[]).map(c=>c[r.ng.ni]||[]),...r.ext.map(l=>(l.c||[])[r.ng.ni]||[])].filter(w=>w.length)),
+ const nwc=(c,g)=>{const a=c[g.ni]||[];if(!doc.isOcr||!a.length)return a;const f=(c[g.ni+1]||[])[0],z=a[a.length-1];return f&&/^[A-Za-z]{1,4}$/.test(f.s)&&f.x-z.r<=(z.r-z.x)/Math.max(1,z.s.length)*2?[...a,f]:a};/* OCR: a word tail cut off at the column edge */
+ const NW=rows.map(r=>[...r.nl.map(l=>(l.cg===r.ng?l.c:null)||[]).map(c=>nwc(c,r.ng)),...r.ext.map(l=>nwc(l.c||[],r.ng))].filter(w=>w.length)),
   MR=new Map();rows.forEach((r,k)=>{const v=Math.max(0,...NW[k].map(w=>w[w.length-1].r));MR.set(r.ng,Math.max(MR.get(r.ng)||0,v))});
  const TK=new Map(),PR2=new Map(),SEG=new Map(),add=(m,k)=>m.set(k,(m.get(k)||0)+1),sg=t=>t.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
  const SH1=new Map(),SH2=new Map(),shp=t=>t.replace(/[A-Z]/g,"A").replace(/[a-z]/g,"a").replace(/[0-9]/g,"9");/* shapes of words and of word pairs printed on one line */
@@ -3035,7 +3190,7 @@ xb.onclick=()=>{const t=xI;if(!t)return;t.value="";t.dispatchEvent(new Event("in
 <p><b>Can I convert Excel or CSV to Tally XML?</b> Yes. Upload the file, map the columns once, and export.</p>
 <p><b>Is it free? Is my statement uploaded?</b> It is free. Files are read in your browser and your statement is never uploaded; only what you choose to send (a Contact us message, with any file you attach, or a scrambled layout report) reaches the developer.</p>
 <p><b>Which banks are supported?</b> Any bank: the reader works from the statement's own column headings and checks every row against the balance. It is tested on statement layouts of 40+ Indian banks (SBI, HDFC, ICICI, Axis, Kotak, Canara, Bank of Baroda, PNB, Union, Indian Bank, IOB, Bank of India, Central Bank, UCO, IDBI, Federal, South Indian, Karur Vysya, IndusInd, Yes, IDFC FIRST, RBL, AU, Equitas, Bandhan, co-operative banks and more), and SBI, HDFC, ICICI, Federal, South Indian, Central Bank, Bank of Baroda, Dhanlaxmi and ESAF also have their own layout rules. Always verify the result against the original statement.</p>
-</div></details><p class="mu dsc"><b>Disclaimer:</b> This tool converts bank statement data automatically, and the output may contain errors or omissions. The author is not responsible for any incorrect data produced or for any loss or consequence arising from its use. It is your responsibility to check every entry (dates, amounts, narrations, ledgers and totals) against the original statement before importing into Tally or finalising your books.</p><p class="mu ft2">Anonymous visit statistics (Google Analytics) are collected. Your statement is never sent; only what you choose to send (a Contact us message, with any file you attach, or a scrambled layout report) reaches the developer.</p><p class="mu ft2">© 2026 Ajai R Krishnan. All rights reserved.</p><p class="mu ft2">Version <span id="appver"><!--VER-->1.0.87<!--/VER--></span> &middot; Built by Ajai R Krishnan</p><p class="mu ft2">Found an issue or have a suggestion? Tell me through <a href="#" onclick="document.getElementById('cuTab').click();return false">Contact us</a>; I will try to include it in the next release.</p></main><script>/* v3: per-step page header + type-chip colours (display only, no app logic) */
+</div></details><p class="mu dsc"><b>Disclaimer:</b> This tool converts bank statement data automatically, and the output may contain errors or omissions. The author is not responsible for any incorrect data produced or for any loss or consequence arising from its use. It is your responsibility to check every entry (dates, amounts, narrations, ledgers and totals) against the original statement before importing into Tally or finalising your books.</p><p class="mu ft2">Anonymous visit statistics (Google Analytics) are collected. Your statement is never sent; only what you choose to send (a Contact us message, with any file you attach, or a scrambled layout report) reaches the developer.</p><p class="mu ft2">© 2026 Ajai R Krishnan. All rights reserved.</p><p class="mu ft2">Version <span id="appver"><!--VER-->1.0.88<!--/VER--></span> &middot; Built by Ajai R Krishnan</p><p class="mu ft2">Found an issue or have a suggestion? Tell me through <a href="#" onclick="document.getElementById('cuTab').click();return false">Contact us</a>; I will try to include it in the next release.</p></main><script>/* v3: per-step page header + type-chip colours (display only, no app logic) */
 (function(){const H={up:["Upload statement",""],setup:["Settings","Set the bank ledger, column mapping, contra rules and auto-ledger rules."],pv:["Preview","Review every transaction against the statement and set the ledgers."],cs:["Create ledgers","Create any ledgers that do not yet exist in Tally."],xp:["Export","Export the Tally XML and import it in Tally."]};
 const h=document.querySelector("main h1"),sub=h&&h.nextElementSibling;
 const upd=()=>{const b=document.querySelector("#nv button.on[data-n]");if(!b||!h)return;const t=H[b.dataset.n];if(b.dataset.n=="up"&&t){const um=document.documentElement.dataset.um;t[1]=um=="single"?"Select the bank statement. Your saved settings are loaded automatically.":"Select the bank statement, then pick the client profile to load its rules and ledgers."}const sp=sub&&sub.tagName=="P"?sub:null;if(t){h.textContent=t[0];h.style.display="";if(sp){sp.textContent=t[1];sp.style.display=""}}else{h.style.display="none";if(sp)sp.style.display="none"}};
@@ -4764,7 +4919,7 @@ function chOpen(){if(!data.length){say("Find bank charges","<p>Load a statement 
 
 /* ---------- shared readers for other files (statements, 26AS / AIS) ---------- */
 const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
-function pd(v){if(v==null||v==="")return "";if(typeof v=="number"&&v>20000&&v<80000){const d=new Date(Math.round((v-25569)*864e5));return d.getUTCFullYear()+String(d.getUTCMonth()+1).padStart(2,"0")+String(d.getUTCDate()).padStart(2,"0")}
+function pd(v){if(v==null||v==="")return "";if(typeof v=="number"&&v>20000&&v<80000){const d=new Date(Math.round((v+(window._xl1904?1462:0)-25569)*864e5));return d.getUTCFullYear()+String(d.getUTCMonth()+1).padStart(2,"0")+String(d.getUTCDate()).padStart(2,"0")}
  if(v instanceof Date&&!isNaN(v))return v.getFullYear()+String(v.getMonth()+1).padStart(2,"0")+String(v.getDate()).padStart(2,"0");
  const s=String(v).trim();let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);if(m)return m[1]+m[2].padStart(2,"0")+m[3].padStart(2,"0");
  m=s.match(/^(\d{1,2})[\/\-. ]([A-Za-z]{3})[A-Za-z]*[\/\-. ,]+(\d{2,4})\b/);if(m&&MON[m[2].toLowerCase()])return(m[3].length==2?"20"+m[3]:m[3])+String(MON[m[2].toLowerCase()]).padStart(2,"0")+m[1].padStart(2,"0");
@@ -4772,7 +4927,7 @@ function pd(v){if(v==null||v==="")return "";if(typeof v=="number"&&v>20000&&v<80
 const pn=v=>{if(typeof v=="number")return v;const s=String(v==null?"":v).replace(/[,₹\s]/g,"").replace(/^\((.*)\)$/,"-$1").replace(/(dr|cr)$/i,"");return /^-?\d+(\.\d+)?$/.test(s)?+s:NaN};
 function csvLine(l){const o=[];let c="",q=false;for(let i=0;i<l.length;i++){const ch=l[i];if(q){if(ch=='"'){if(l[i+1]=='"'){c+='"';i++}else q=false}else c+=ch}else if(ch=='"')q=true;else if(ch==","){o.push(c);c=""}else c+=ch}o.push(c);return o.map(s=>s.trim())}
 async function readRows(f){const n=f.name.toLowerCase();if(/\.(pdf|jpe?g|png|webp|bmp)$/.test(n)&&typeof rd=="function"){try{PG.begin("pdf")}catch(e){}try{const a=await rd(f);try{PG.done("Read "+f.name)}catch(e){}return a.map(r=>[...r])}catch(e){try{PG.fail("Stopped: "+e.message)}catch(x){}throw e}}
- if(/\.(xlsx|xls)$/.test(n)){if(typeof XLSX=="undefined")throw new Error("Excel files cannot be read here. Save the file as CSV and choose it again.");const wb=XLSX.read(new Uint8Array(await f.arrayBuffer()),{type:"array"});return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:""})}
+ if(/\.(xlsx|xls)$/.test(n)){if(typeof XLSX=="undefined")throw new Error("Excel files cannot be read here. Save the file as CSV and choose it again.");const wb=XLSX.read(new Uint8Array(await f.arrayBuffer()),{type:"array"});return(window._xl1904=!!(wb.Workbook&&wb.Workbook.WBProps&&wb.Workbook.WBProps.date1904),XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:""}))}
  const t=(await f.text()).replace(/^﻿/,""),first=t.split("\n").slice(0,40).join("\n"),sep=first.includes("^")?"^":first.includes("\t")?"\t":/\.csv$/.test(n)?",":"";
  return t.split(/\r?\n/).map(l=>sep==","?csvLine(l):sep?l.split(sep).map(s=>s.trim()):[l.trim()])}
 const dn=d=>Date.UTC(+String(d).slice(0,4),+String(d).slice(4,6)-1,+String(d).slice(6,8))/864e5;
@@ -5028,6 +5183,103 @@ let shown="";$("go").addEventListener("click",()=>setTimeout(()=>{try{const s=sc
 })();
 </script>
 <script>
+/* ===== BETTER PHOTO READING (PaddleOCR), optional download, web page and Windows app (6 Dec 2026). Keep identical in index.html and index_software.html =====
+   A second OCR engine for photos of statements. Not part of the page or the program: each user downloads it once (29.1 MB) from
+   App preferences > Better photo reading, with the size, data usage and a progress bar. The files come from jsDelivr in fixed
+   versions, each is checked against a fixed SHA-256, and they are kept in this browser's (or the program's) own storage,
+   IndexedDB "bt_paddle". It runs on this device (paddleEng): photos never leave it. Once installed, every photo is read by both
+   engines (ocrPages, nVote). localStorage pdOn=1 marks it installed (so pages without it never open the database), pdHint=0 hides the hint. */
+(function(){
+"use strict";
+const $=id=>document.getElementById(id),APP=location.protocol==="app:",WH=APP?"on this computer":"in this browser";
+const MB=n=>(n/1048576).toFixed(1)+" MB",tm=s=>s<90?Math.round(s)+" s":Math.round(s/60)+" min",run=d=>!!d&&/downloading|checking/.test(d.phase);
+const J="https://cdn.jsdelivr.net/npm/",O=J+"onnxruntime-web@1.31.1/dist/",M=J+"@gutenye/ocr-models@1.4.2/assets/";
+const FL=[[O,"ort.wasm.min.js",53796,"b8a78c408c40da65fdc8ba0846f7b2948e92a4c6d6b23cc8e4165e428ad95443"],
+ [O,"ort-wasm-simd-threaded.mjs",24738,"30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3"],
+ [O,"ort-wasm-simd-threaded.wasm",14848852,"4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d"],
+ [M,"ch_PP-OCRv4_det_infer.onnx",4745517,"30a86f5731181461d08021402766601e4302a9b9b9666be8aff402696339cdff"],
+ [M,"ch_PP-OCRv4_rec_infer.onnx",10822323,"06b3e6af6c59a1ba5d53790ed8c2e4b2de389870b6cf5a97f349f3412cb269c0"],
+ [M,"ppocr_keys_v1.txt",26249,"28b2362ad4ab2dc38769aa72feb535e3a9ddb3fd2a7585a05920e6393b1dc7f7"]].map(([b,n,s,h])=>({u:b+n,n,s,h})),TOT=FL.reduce((a,f)=>a+f.s,0);
+/* storage: one Blob per file */
+const idb=(m,fn)=>new Promise((ok,no)=>{const r=indexedDB.open("bt_paddle",1);r.onupgradeneeded=()=>r.result.createObjectStore("f");r.onerror=()=>no(r.error);
+ r.onsuccess=()=>{const d=r.result;try{const t=d.transaction("f",m),q=fn(t.objectStore("f"));t.oncomplete=()=>{d.close();ok(q.result)};t.onerror=t.onabort=()=>{d.close();no(t.error)}}catch(e){d.close();no(e)}}});
+const keys=()=>idb("readonly",s=>s.getAllKeys()),fget=n=>idb("readonly",s=>s.get(n)),fput=(n,b)=>idb("readwrite",s=>s.put(b,n)),fclr=()=>idb("readwrite",s=>s.clear());
+const flag=v=>{try{v?localStorage.setItem("pdOn","1"):localStorage.removeItem("pdOn")}catch(e){}};
+let dl=null;/* {got,total,start,startGot,speed,phase,error,ctrl} */
+async function status(){let k=[];try{k=await keys()}catch(e){}const h=FL.filter(f=>k.includes(f.n)),inst=h.length==FL.length;flag(inst);
+ return{installed:inst,total:TOT,got:h.reduce((a,f)=>a+f.s,0),download:dl&&{got:dl.got,total:dl.total,speed:dl.speed,phase:dl.phase,error:dl.error}}}
+/* the files one after another; a stopped download continues from the last finished file */
+async function download(){if(run(dl))return status();const st=await status();
+ dl={got:st.got,total:TOT,start:Date.now(),startGot:st.got,speed:0,phase:"downloading",error:null,ctrl:new AbortController()};
+ (async()=>{try{if(!(window.crypto&&crypto.subtle))throw new Error("this page cannot check the files here. Open it over https.");
+  const k=await keys();
+  for(const f of FL){if(k.includes(f.n))continue;
+   const r=await fetch(f.u,{signal:dl.ctrl.signal});if(!r.ok)throw new Error("the server answered "+r.status+" for "+f.n);
+   const rd=r.body.getReader(),parts=[];let n=0;
+   for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);n+=value.length;dl.got+=value.length;const s=(Date.now()-dl.start)/1000;if(s>.5)dl.speed=(dl.got-dl.startGot)/s}
+   if(n!==f.s)throw new Error("a file arrived incomplete ("+f.n+"). Please try again.");
+   dl.phase="checking";const b=new Blob(parts,{type:/\.m?js$/.test(f.n)?"text/javascript":"application/octet-stream"});
+   const h=[...new Uint8Array(await crypto.subtle.digest("SHA-256",await b.arrayBuffer()))].map(x=>x.toString(16).padStart(2,"0")).join("");
+   if(h!==f.h)throw new Error("a downloaded file failed the safety check and was not kept ("+f.n+"). Please download again.");
+   await fput(f.n,b);dl.phase="downloading"}
+  dl.phase="done";flag(1)}catch(e){if(dl.ctrl.signal.aborted)dl.phase="cancelled";else{dl.phase="error";dl.error=String(e&&e.message||e)}}})();
+ return status()}
+const cancel=()=>{if(dl&&dl.ctrl)dl.ctrl.abort();return status()};
+async function remove(){if(!run(dl)){await fclr();dl=null;flag(0)}return status()}
+const on=()=>{if(!window.PADDLE)window.PADDLE=paddleEng({get:fget})},off=()=>{delete window.PADDLE};
+const PRIV='<div style="margin:8px 0;padding:8px 10px;border:1px solid #188038;border-radius:8px;background:rgba(24,128,56,.07);font-size:12px">🔒 <b>Your statements stay on '+(APP?"this computer":"your device")+'.</b> The photo reader runs '+(APP?"inside this program":"inside this browser")+'. Photos and statement text are never sent anywhere. The only internet use is this one-time download from jsDelivr, a public download service for open-source software; every file is checked before it is used.</div>';
+const BAR="position:fixed;left:12px;bottom:12px;z-index:90;background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:6px 10px;font-size:12px;box-shadow:0 2px 10px rgba(0,0,0,.2)";
+let ov=null,tick=null,hinted=false;
+function closeOv(){clearInterval(tick);tick=null;if(ov)ov.remove();ov=null}
+async function setup(){closeOv();let st;try{st=await status()}catch(e){return}
+ ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:120;display:flex;align-items:center;justify-content:center;padding:14px";
+ ov.innerHTML='<div class="card" style="max-width:540px;width:100%;margin:0;max-height:92vh;overflow:auto"><b style="font-size:16px">📷 Better photo reading (optional)</b><div id="pdB" style="font-size:13px;margin-top:6px"></div></div>';
+ document.body.appendChild(ov);ov.onclick=e=>{if(e.target===ov&&!run(st.download))closeOv()};
+ const B=ov.querySelector("#pdB");
+ const draw=()=>{const d=st.download;
+  if(run(d)){const pc=d.total?d.got/d.total*100:0,left=d.speed>0?(d.total-d.got)/d.speed:0;
+   B.innerHTML='<p>Downloading the photo reader ('+MB(d.total)+'). You can keep working. '+(APP?"Closing the program":"Closing or reloading this page")+' stops the download; it then continues from the last finished file.</p>'
+    +'<div style="height:14px;border-radius:7px;background:var(--bd);overflow:hidden"><div style="height:100%;width:'+pc.toFixed(1)+'%;background:#1a56db;transition:width .4s"></div></div>'
+    +'<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:12px"><span><b>'+(d.phase=="checking"?"Checking the files…":MB(d.got)+" of "+MB(d.total)+" ("+pc.toFixed(0)+"%)")+'</b></span><span class="mu">'+(d.phase=="checking"?"":d.speed?MB(d.speed)+"/s · about "+tm(left)+" left":"starting…")+'</span></div>'
+    +'<div class="mu" style="font-size:12px;margin-top:4px">Internet data used so far: <b>'+MB(d.got)+'</b> of '+MB(d.total)+'.</div>'+PRIV
+    +'<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px"><button type="button" class="s" id="pdBg">Hide (keeps downloading)</button><button type="button" class="s" id="pdCx">Stop download</button></div>';
+   ov.querySelector("#pdBg").onclick=()=>{closeOv();bgWatch()};ov.querySelector("#pdCx").onclick=async()=>{st=await cancel();draw()};return}
+  if(st.installed){on();prefs(st);
+   B.innerHTML='<p>✓ <b>Better photo reading is on</b> ('+MB(st.total)+' '+WH+').</p><p>Every photo of a statement (JPG, PNG, WEBP, BMP) is now read by two OCR engines. Where they differ, the reading that passes the balance check is used and misread words are corrected. Each photo page takes about 30 to 60 seconds longer.</p>'+PRIV
+    +'<div style="display:flex;gap:8px;justify-content:space-between;margin-top:8px"><button type="button" class="s" id="pdRm">Remove (frees '+MB(st.total)+')</button><button type="button" id="pdOk">Close</button></div>';
+   ov.querySelector("#pdOk").onclick=closeOv;
+   ov.querySelector("#pdRm").onclick=async()=>{if(!confirm("Remove the photo reader "+(APP?"from this computer":"from this browser")+"? Photos are then read by the standard OCR engine only. You can download it again later."))return;st=await remove();if(!st.installed)off();prefs(st);draw()};return}
+  const err=d&&d.phase=="error"?'<p style="color:#d93025">The download stopped: '+esc(d.error||"")+'</p>':d&&d.phase=="cancelled"?'<p class="mu">The download was stopped. Downloading again continues from the last finished file.</p>':"",need=st.total-(st.got||0);
+  B.innerHTML='<p>Photos of statements are harder to read than PDFs. This adds a second OCR engine (PaddleOCR) that reads every photo as well. Where the two engines differ, the reading that passes the balance check is used and misread words are corrected. In our tests with 60 statement photos, mistakes that were not marked for review fell by about a third.</p>'
+   +'<p class="mu" style="font-size:12px">Each photo page takes about 30 to 60 seconds longer. PDF, Excel and CSV statements are not affected.</p>'
+   +'<div style="margin-top:8px;padding:8px 10px;border:1px solid #f9ab00;border-radius:8px;background:rgba(249,171,0,.08);font-size:12px">📶 <b>Data usage: '+MB(need)+'</b>, once'+(st.got?' ('+MB(st.got)+' already downloaded)':'')+(APP?'. App updates do not download it again.':' per browser. It stays in this browser until you remove it or clear this site\'s data.')+'</div>'
+   +PRIV+err+'<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px"><button type="button" class="s" id="pdNo">Not now</button><button type="button" id="pdGo">Download '+MB(need)+'</button></div>';
+  ov.querySelector("#pdNo").onclick=closeOv;ov.querySelector("#pdGo").onclick=async()=>{st=await download();draw();poll()}};
+ const poll=()=>{clearInterval(tick);tick=setInterval(async()=>{try{st=await status()}catch(e){return}if(!ov){clearInterval(tick);return}draw();if(!run(st.download))clearInterval(tick)},700)};
+ draw();if(run(st.download))poll()}
+/* a small bar at the bottom while the download runs in the background */
+function bgWatch(){let b=$("pdBar");if(b)clearInterval(b._t);else{b=document.createElement("div");b.id="pdBar";document.body.appendChild(b)}
+ b.style.cssText=BAR+";cursor:pointer";b.onclick=()=>{clearInterval(b._t);b.remove();setup()};
+ b._t=setInterval(async()=>{let st;try{st=await status()}catch(e){return}const d=st.download;
+  if(run(d)){b.textContent="📷 Photo reader download: "+(d.phase=="checking"?"checking…":(d.got/d.total*100).toFixed(0)+"% ("+MB(d.got)+" of "+MB(d.total)+")");return}
+  clearInterval(b._t);if(st.installed){on();prefs(st)}b.textContent=st.installed?"📷 Better photo reading is on":"📷 Photo reader download stopped: click to see";
+  if(st.installed)setTimeout(()=>b.remove(),6000)},1000)}
+/* after a photo is read without it: one small suggestion per visit; ✕ hides it for good */
+window.pdHint=()=>{if(hinted||window.PADDLE||$("pdBar"))return;try{if(localStorage.getItem("pdHint")=="0")return}catch(e){}
+ hinted=true;const b=document.createElement("div");b.id="pdBar";b.style.cssText=BAR;
+ b.innerHTML='📷 Photos can be read better with the optional photo reader ('+MB(TOT)+', once). <a href="#" id="pdHs">Set up…</a><a href="#" id="pdHx" title="Do not show this again" style="margin-left:10px;text-decoration:none">✕</a>';
+ document.body.appendChild(b);$("pdHs").onclick=e=>{e.preventDefault();b.remove();setup()};$("pdHx").onclick=e=>{e.preventDefault();b.remove();try{localStorage.setItem("pdHint","0")}catch(x){}}};
+/* App preferences > Better photo reading */
+function prefs(st){const b=$("pdSet"),i=$("pdInfo");if(!b)return;const y=!!(st&&st.installed);b.textContent=y?"Photo reader: on":"Set up…";
+ i.textContent=y?"Photos are read by two OCR engines. The photo reader uses "+MB(TOT)+" "+WH+".":"An optional second OCR engine for photos of statements ("+MB(TOT)+" download). Nothing is sent anywhere."}
+{const wn=$("apWn");const row=wn&&wn.closest(".apr");if(row&&!$("pdRow")){const r=document.createElement("div");r.className="apr";r.id="pdRow";
+  r.innerHTML='<label>Better photo reading (optional)</label><small class="mu" id="pdInfo"></small><div class="apb"><button type="button" class="s" id="pdSet">Set up…</button></div>';
+  row.parentNode.insertBefore(r,row);$("pdSet").onclick=()=>setup();prefs(null)}}
+try{if(localStorage.getItem("pdOn")=="1")status().then(st=>{if(st.installed)on();prefs(st)}).catch(()=>{})}catch(e){}
+window.pdSetup=setup;
+})();
+</script>
+<script>
 /* ===== MERGE STATEMENTS + ASK (built-in answers) — 23 Nov 2026. Keep identical in index.html and index_software.html. =====
    Merge: + Add another statement reads a further file of the SAME account with the app's own reader (PDF, scan, Excel, CSV),
    matches its columns to the first file, skips rows already loaded (overlapping dates) and keeps date order.
@@ -5088,6 +5340,7 @@ const KB=[
 ["The Excel file has several sheets: which one is read?","excel xlsx xls workbook sheet sheets tab tabs multiple several wrong sheet choose select pick","The sheet with the transaction table is chosen automatically and named in the message after loading. To use another one, pick it in the <b>Sheet</b> box under that message on the Upload page: the file is read again from that sheet.","up"],
 ["Which statement files can I upload?","file files format formats pdf excel xlsx xls csv txt jpg png photo scan upload supported type","PDF (normal or scanned), Excel (XLSX / XLS), CSV / TXT, and photos (JPG / PNG) of a statement. The original PDF or Excel from net banking gives the best result; scanned or photographed copies are read by OCR, so check them carefully.","up"],
 ["My statement PDF / Excel is password protected","password protected locked lock unlock pdf excel open encrypted","Choose the file as usual: a password box appears on the Upload page. Type the password the bank gave (often customer ID or date of birth) and click Unlock. The password is used only on this computer.","up"],
+["How can photos of a statement be read better?","photo photos image images jpg png camera blurry blur scan ocr paddle paddleocr second engine better accuracy misread mistakes download optional photo reader","Open <b>App preferences &gt; Better photo reading</b> and download the optional photo reader (29 MB, once; in the web version once per browser). Every photo is then read by two OCR engines: where they differ, the reading that passes the balance check is used and misread words are corrected. It runs on your computer and photos are never sent anywhere. Each photo page takes about 30 to 60 seconds longer. For the best result, use the PDF or Excel from net banking instead of a photo.","up"],
 ["Can I upload several photos of one statement?","photo photos image images page pages multiple several jpg png camera","Yes. Select all the photos of the same statement together in the file box (Ctrl+click). They are read in file-name order, so name them page1, page2 and so on.","up"],
 ["How do I combine two statements (e.g. two months) into one import?","merge combine two multiple several statement statements month months file files add another append join quarter year","Load the first statement, then click <b>+ Add another statement</b> (on the Upload page once it is processed, or in Preview). Choose the next file of the <b>same account</b>: its columns are matched to the first file, rows already loaded (overlapping dates) are skipped and the date order is kept. For transfers between two of your own accounts use Match bank transfers instead.","merge"],
 ["The statement was read wrongly / columns are mixed up","wrong column columns mixed mapping misread incorrect swap date narration amount debit credit balance","In <b>Settings › Statement columns</b>, check that Date, Narration, Debit, Credit (or one Amount column) and Balance point to the right columns of your file, then click Apply &amp; preview. The parsed preview on the Upload page shows the first rows as they were read.","setup"],
